@@ -1,0 +1,273 @@
+# Notch: plan
+
+A Dynamic Island for Windows laptops. It sits at the top center of the screen as a small black pill, grows to show what is happening (music, charging, a timer, a download) and opens into a panel you can control without switching windows.
+
+This document is the plan only. No code has been written yet.
+
+---
+
+## 1. Direction
+
+Written with the [unslop](https://github.com/heydamir/unslop) skill's five-line direction. Every design decision below follows from it.
+
+| | |
+|---|---|
+| **Product** | A status strip at the top of a Windows laptop screen that shows what is playing, charging, counting down or arriving, and controls it in place |
+| **Character** | Quiet, quick, exact |
+| **World** | The black bezel and camera cutout of a laptop at night: ink, glass, one small status light |
+| **Moments** | Album art in Now Playing, with its color carried into the progress bar; the charging ring as it fills |
+| **Signature** | The live dot: one 6px dot at the left of the pill that is lit only while something is live. It is green for live audio or charging and red for low battery. It never appears anywhere else in the app. |
+
+Template check: if you swap the name for another product, the screen should no longer fit. The live dot, the bezel-black surface and the album-art moment are what tie it to this product.
+
+---
+
+## 2. Stack
+
+| Layer | Choice | Why |
+|---|---|---|
+| Shell | **Tauri v2** (Rust) | Small binary, uses about 40 to 80 MB RAM on WebView2 versus about 150 MB or more for Electron, and gives direct access to WinRT and Win32 through the `windows` crate |
+| UI | **React 19 + TypeScript + Vite** | The idle reference and the transition patterns are React and Motion code |
+| Animation | **Motion** (`motion/react`, formerly framer-motion) | Spring layout morphs, `layoutId` shared elements, `AnimatePresence` |
+| Styling | **Tailwind CSS v4** with CSS-variable tokens | Tokens live in one file (section 4) |
+| Icons | **lucide-react** | One set, 16px, stroke 1.5 |
+| Type | **Geist** + **Geist Mono** | Fits "precise, calm"; mono with tabular figures for times and percentages |
+| State | **Zustand** | Small store for the activity queue |
+
+C# WPF was the other candidate. Tauri won because the design references are React and Motion code, and morph animations are much easier to get right in Motion.
+
+---
+
+## 3. Island states
+
+```
+            hover / click                     click outside / Esc
+  ┌──────┐ ───────────────▶ ┌───────────┐ ───────────────────▶ ┌──────┐
+  │ Idle │                  │ Expanded  │                      │ Idle │
+  └──┬───┘ ◀─────────────── └───────────┘                      └──────┘
+     │      activity starts      ▲
+     ▼                           │ hover
+  ┌─────────┐ ───────────────────┘
+  │ Compact │  (music playing, timer running, charging toast…)
+  └─────────┘
+```
+
+| State | Size (w × h) | Radius | Content |
+|---|---|---|---|
+| **Idle** | 96 × 32 | 16 (full pill) | Live dot and a three-bar waveform (see section 5) |
+| **Compact** | 288 × 36 | 18 (full pill) | Leading item (art, icon, dot) on the left, trailing item (waveform, time, %) on the right, nothing over the camera area in the middle |
+| **Split** | 288 × 36 plus a 36 × 36 bubble | 18 | Two persistent activities, for example music in the main pill and a timer in the bubble |
+| **Expanded** | 400 × 184 | 28 | Full controls, with a tab row when more than one module is available |
+| **Alert** | 360 × 72 | 28 | Short-lived: notification, low battery, timer done, device connected |
+
+All sizes are on the 4px grid. Inner radius = outer radius minus padding (for example, expanded is 28 with 20 padding, so album art is 8, the floor is 4).
+
+### Activity priority
+
+When several things happen at once, the store chooses what the island shows:
+
+1. Alert (notification, low battery, timer finished): shown for 4 s, then the island returns to whatever was underneath
+2. Transient OSD (volume, brightness, Caps Lock): 1.5 s after the last change
+3. Charging plugged or unplugged: 3 s
+4. Persistent: Now Playing, running timer, download in progress (two at once use the split state)
+5. Idle
+
+---
+
+## 4. Design tokens (unslop, ink ramp)
+
+```css
+/* surface: the island is true black so it blends into the bezel */
+--island:        #000000;
+--raised:        #11141c;   /* tab row, slider track, file chips */
+--raised-2:      #1a1e28;   /* hover */
+--hairline:      rgb(238 240 245 / 0.08);
+
+/* text: three roles only */
+--text:          #eef0f5;
+--text-2:        #a3a9b8;
+--text-muted:    #7a8296;
+
+/* meaning, used rarely */
+--live:          #4cc38a;   /* the live dot, charging, the one accent */
+--danger:        #e5484d;   /* low battery, mic in use */
+
+/* motion */
+--ease:          cubic-bezier(0.22, 1, 0.36, 1);
+--t-feedback:    140ms;     /* hover, press */
+--t-swap:        200ms;     /* content cross-fade */
+--t-enter:       360ms;     /* alerts entering */
+```
+
+Rules carried over from unslop:
+
+- No gradients on surfaces, no glows, no colored shadows. Depth comes from `--raised` steps and hairlines.
+- One accent (`--live`). The only rich color is the album art and the progress bar tinted from it, which is the moment.
+- No emoji anywhere in the UI. Icons are lucide at 16px with stroke 1.5, in `--text-2`.
+- Sentence case. No exclamation marks. Labels have no trailing periods. For example: "Charging · 64%", "Timer done", "AirPods connected".
+- Numbers use `font-variant-numeric: tabular-nums` and Geist Mono for time and percentages.
+- Weights are 400 and 500 only. Hierarchy comes from size and color.
+- Type sizes are 12, 13, 14 and 16 only.
+- Animate `transform` and `opacity` only. Size changes go through Motion `layout`, which animates with transforms (FLIP), never raw width or height.
+
+---
+
+## 5. Idle animation
+
+This is based on the [Dynamic Island Loader](https://21st.dev/@su2491251/components/dynamic-island) by su2491251: a black pill whose width gently breathes, a pulsing green dot, and three waveform bars.
+
+What the reference does:
+
+| Part | Reference values |
+|---|---|
+| Pill | `width: [80, 110, 80]`, 2.2 s, ease-in-out, loops forever |
+| Dot | 6px emerald, `opacity: [0.4, 1, 0.4]`, 1.1 s loop |
+| Bars | 3 × 2px wide, `height: [3, 8, 3]`, 0.8 s loop, staggered 0.15 s |
+
+How we adapt it:
+
+1. **No layout animation in the loop.** The reference animates `width` and `height`, which causes layout work on every frame. We animate a background layer with `scaleX` (96 to 112, which is 1 to 1.167) while the content stays still, and the bars use `scaleY` with `transform-origin: center`.
+2. **CSS keyframes, not JS, for the loop.** An animation that runs all day must stay on the compositor. Plain `@keyframes` on transform and opacity keeps idle CPU near zero. Motion is used only for state changes.
+3. **The loop means something.** unslop forbids pulsing on things that are not live, so the dot pulses only while something is live (audio playing, charging). When nothing is live, the dot is static at `--text-muted` and the bars rest at their lowest. The pill keeps a slower breath (3.2 s, ±6%) so the island still feels alive, which is the idle look you asked for.
+4. **Stops when it should.** The loop pauses when Windows "reduce animations" is on (`prefers-reduced-motion`), in battery saver, while a fullscreen app runs, and after 10 minutes with no input. A setting can turn it off.
+
+Colors are mapped to tokens: `bg-zinc-950` becomes `--island`, `emerald-500` becomes `--live`, and `zinc-300` becomes `--text-2`.
+
+---
+
+## 6. Transitions
+
+Your message mentioned a reference for the transition animation, but no link came through. The plan below uses the standard Dynamic Island pattern. Send the link and this section will be updated to match it.
+
+### 6a. Morphing between states (idle to compact to expanded)
+
+- The pill is one `motion.div` with `layout`. Its size and radius change with a spring: `{ type: "spring", visualDuration: 0.42, bounce: 0.18 }`.
+  - unslop prefers no bounce. A small amount (0.18) is kept for the shape only, because the iPhone-style morph is the product's identity. Everything else uses `--ease` with no overshoot.
+- Content inside is wrapped in `AnimatePresence mode="popLayout"`. Outgoing content fades out and scales to 0.96 over 120 ms. Incoming content fades in and scales from 0.96 to 1 over 200 ms, with a 60 ms delay so it lands after the shape.
+- An optional 4px blur on the outgoing content (small blurs only, per unslop) gives the iOS "melt".
+- Shared elements keep their identity across states with `layoutId`. For example, the album art in compact (20px) grows into the expanded artwork (64px) instead of fading.
+
+### 6b. Moving between tabs or items (inside the expanded panel)
+
+The panel has a tab row (Media, Timer, Shelf, Clipboard), shown only when more than one module is active.
+
+- **Active indicator:** one `motion.div` with `layoutId="tab-indicator"` slides under the active tab on a `--raised` surface step with a hairline. It uses the same spring as the morph with bounce 0.
+- **Directional content slide:** the direction is +1 or -1 depending on the tab index. Outgoing content moves 12px the other way and fades out. Incoming content starts 12px on its side and fades in. Durations: 200 ms in, 140 ms out.
+- **Height follows content:** the panel is `layout`, so switching from Media (184 tall) to Clipboard (240 tall) resizes smoothly instead of snapping.
+- **Keyboard:** Left and Right arrows switch tabs. The scroll wheel over the tab row does the same. Focus rings are visible.
+- **List items** (clipboard entries, shelf files) use a hover surface that slides between rows with its own `layoutId`, so the highlight moves instead of blinking.
+
+---
+
+## 7. Features
+
+### Phase 1: core
+
+| Feature | Compact | Expanded | Windows source |
+|---|---|---|---|
+| **Now Playing** | Art (20px) on the left, live waveform on the right, driven by real audio peak levels | Art 64px, title, artist, scrubber, previous, play/pause, next | `GlobalSystemMediaTransportControlsSessionManager` (WinRT SMTC); peaks from `IAudioMeterInformation` |
+| **Volume and brightness** | Icon with a thin level bar for 1.5 s | Sliders in the expanded panel | `IAudioEndpointVolume` callback; brightness via WMI `WmiMonitorBrightness` |
+| **Battery** | On plug-in: "Charging · 64%" with a ring that fills; below 20%: red dot and "Battery low · 18%" | Percentage and time remaining | `GetSystemPowerStatus`, plus `RegisterPowerSettingNotification` for change events |
+| **Caps Lock** | "Caps Lock on" or "Caps Lock off" for 1.2 s | none | Low-level keyboard hook (`WH_KEYBOARD_LL`) |
+
+### Phase 2: productivity
+
+| Feature | What it does |
+|---|---|
+| **Timer and Pomodoro** | Presets of 5, 25 and 50 minutes. Compact shows a countdown ring and mm:ss in mono. Shows an alert when done. |
+| **File shelf** | Drop files on the island to keep them there; drag them out into any app. The shelf survives a restart. |
+| **Clipboard history** | The last 20 text and image items; click one to copy it again. `AddClipboardFormatListener` |
+| **Download progress** | Watches the Downloads folder for `.crdownload` and `.part` files and shows a ring with the file name |
+
+### Phase 3: system
+
+| Feature | Source |
+|---|---|
+| **Notifications** | `UserNotificationListener`. This needs package identity, so the app ships as MSIX or a sparse package (see risks) |
+| **Mic and camera in use** | Registry `CapabilityAccessManager\ConsentStore` "LastUsedTimeStop == 0" |
+| **Bluetooth audio connected** | Device name and battery via `Windows.Devices.Bluetooth` |
+| **Next calendar event** | Outlook or Google Calendar, later and optional |
+
+### Always on
+
+- Hides automatically while a fullscreen game, video or presentation runs (`SHQueryUserNotificationState`)
+- Tray icon with Settings, Pause and Quit
+- Starts with Windows (optional)
+- Settings: which modules are on, idle animation on or off, light-touch mode (click to open instead of hover)
+
+---
+
+## 8. Architecture
+
+```
+notch/
+├─ src-tauri/
+│  ├─ src/
+│  │  ├─ main.rs            app setup, tray, autostart
+│  │  ├─ window.rs          top-center placement, DPI, always-on-top, click-through
+│  │  ├─ fullscreen.rs      hide while a fullscreen app runs
+│  │  └─ sources/           each source emits typed events to the UI
+│  │     ├─ media.rs        SMTC sessions, art, play state, commands
+│  │     ├─ audio.rs        volume, mute, peak meter
+│  │     ├─ power.rs        battery, AC plug events
+│  │     ├─ keys.rs         Caps Lock / Num Lock
+│  │     ├─ clipboard.rs
+│  │     ├─ downloads.rs
+│  │     └─ notifications.rs
+│  └─ tauri.conf.json       transparent, no decorations, skipTaskbar
+└─ src/
+   ├─ styles/tokens.css     section 4
+   ├─ store/activities.ts   priority queue (section 3)
+   ├─ island/
+   │  ├─ Island.tsx         shell, layout morph, hover and click handling
+   │  ├─ Idle.tsx           section 5
+   │  ├─ motion.ts          shared springs and variants (section 6)
+   │  └─ Tabs.tsx           layoutId indicator, directional slide
+   └─ modules/
+      ├─ NowPlaying/   Volume/   Battery/   Timer/
+      └─ Shelf/        Clipboard/   Notifications/
+```
+
+**Window model.** One transparent, borderless window of a fixed size (480 × 280) at the top center of the primary display. The pill animates inside it, so the OS window never resizes, which avoids flicker. By default the window ignores the mouse. Rust watches the cursor (`GetCursorPos` at 30 Hz, only while the cursor is in the top 300px band) and turns mouse input on only when the cursor is over the pill's rectangle, which the UI reports. Everything around the pill stays click-through.
+
+**Events.** Rust sources push events (`media://update`, `power://plug`…) with `app.emit`. The UI sends commands back through `invoke` (`media_toggle`, `set_volume`…). The UI never polls.
+
+---
+
+## 9. Milestones
+
+| # | Milestone | Done when |
+|---|---|---|
+| M0 | Project setup | Tauri v2, Vite, React, TS, Tailwind v4, Motion, Geist and lucide build and run; tokens file in place |
+| M1 | Island shell | Window placed and click-through works; idle animation matches section 5; hovering morphs to an empty expanded panel and back; reduced motion respected |
+| M2 | Now Playing | Spotify, a YouTube tab in Edge or Chrome, and the Media Player app all show and can be controlled; art morphs between compact and expanded |
+| M3 | Volume, brightness, battery, Caps Lock | Each change appears within 100 ms; the priority queue resolves overlaps correctly |
+| M4 | Tabs, Timer, Shelf, Clipboard | Tab transitions match section 6b; drag in and out of the shelf works with Explorer and the browser |
+| M5 | Fullscreen hide, settings, tray, autostart, notifications | Hides while a fullscreen game or video runs; settings persist |
+| M6 | Polish and release | unslop audit pass with an empty list; performance budget met; signed installer on GitHub Releases |
+
+### Performance budget
+
+- Idle: under 1% CPU and under 100 MB RAM for the whole process tree
+- Morph animations hold 60 fps on integrated graphics
+- Time from launch to visible pill: under 1 s
+
+---
+
+## 10. Risks
+
+| Risk | Plan |
+|---|---|
+| Hiding the Windows 11 volume flyout is not officially supported | Show the island's volume view alongside it. Hiding the native flyout is a stretch goal researched in M3. |
+| `UserNotificationListener` needs package identity | Ship as MSIX, or as a sparse package next to the NSIS installer; notifications come last (M5) |
+| Some players don't publish to SMTC | List the ones that work in the README; a fallback is out of scope |
+| WebView2 transparency and click-through edge cases | Built into M1 so problems surface first |
+| An all-day idle loop costs battery | CSS compositor animation, plus the pause rules in section 5 |
+
+---
+
+## 11. Open questions
+
+1. **Transition reference:** the link for the tab and item transition style did not come through. Send it and section 6 will be updated to match.
+2. **Hover or click to expand:** the plan defaults to hover with a 150 ms intent delay, with click available in settings.
+3. **Laptop with a notch or camera bump on top?** If so, the compact layout can leave a gap in the middle to wrap around it.
