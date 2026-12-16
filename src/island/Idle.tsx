@@ -1,57 +1,57 @@
-// PLAN.md section 5, after the Dynamic Island Loader by su2491251 on 21st.dev:
-// a status dot and three waveform bars. The dot pulses and the bars move only
-// while something is live; otherwise they rest. Timings match the reference:
-// dot 1.1 s, bars 0.8 s staggered by 0.15 s. Driven by the shared ticker.
+// PLAN.md section 5: a quiet capsule with a small four-point spark at its
+// right end. A status dot shows at
+// the left only when something needs a glance, and pulses while live
+// (dot 1.1 s, from the Dynamic Island Loader by su2491251 on 21st.dev).
+// Driven by the shared ticker.
 import { useRef, type RefObject } from "react";
 import { cn } from "../lib/format";
 import { useTicker, wave } from "../lib/ticker";
 
 /** What the dot says: live (green, pulsing), danger-live (red, pulsing: mic
- *  or camera in use), danger (red, still: battery low) or rest. */
+ *  or camera in use), danger (red, still: battery low) or rest (no dot). */
 export type Tone = "live" | "danger-live" | "danger" | "rest";
 
-const DOT: Record<Tone, string> = {
-  live: "bg-live",
-  "danger-live": "bg-danger",
+const DOT: Record<Exclude<Tone, "rest">, string> = {
+  live: "bg-live shadow-[0_0_6px_var(--color-live)]",
+  "danger-live": "bg-danger shadow-[0_0_6px_var(--color-danger)]",
   danger: "bg-danger",
-  rest: "bg-fg-muted",
 };
 
 export function Idle({ tone, still }: { tone: Tone; still: boolean }) {
   const live = tone === "live" || tone === "danger-live";
   const dot = useRef<HTMLSpanElement>(null);
-  const bars = useRef<(HTMLSpanElement | null)[]>([]);
 
   useTicker(
     live && !still,
     (t) => {
-      if (dot.current) dot.current.style.opacity = (0.4 + 0.6 * wave(t, 1.1)).toFixed(3);
-      bars.current.forEach((el, i) => {
-        if (el) el.style.transform = `scaleY(${(0.375 + 0.625 * wave(t - i * 0.15, 0.8)).toFixed(3)})`;
-      });
+      if (dot.current) dot.current.style.opacity = (0.35 + 0.65 * wave(t, 1.1)).toFixed(3);
     },
     () => {
       if (dot.current) dot.current.style.opacity = "";
-      bars.current.forEach((el) => el && (el.style.transform = "scaleY(0.375)"));
     },
   );
 
   return (
-    <div className="flex h-full items-center justify-center gap-3">
-      <span ref={dot} className={cn("size-1.5 rounded-full", DOT[tone])} />
-      <span className="flex h-2 items-center gap-1" aria-hidden>
-        {[0, 1, 2].map((i) => (
-          <span
-            key={i}
-            ref={(el) => {
-              bars.current[i] = el;
-            }}
-            className="h-2 w-0.5 rounded-full bg-fg-2"
-            style={{ transform: "scaleY(0.375)" }}
-          />
-        ))}
-      </span>
+    <div className="flex h-full items-center justify-between px-[11px]">
+      {tone === "rest" ? (
+        <span className="size-1.5" />
+      ) : (
+        <span ref={dot} className={cn("size-1.5 rounded-full", DOT[tone])} />
+      )}
+      <Spark />
     </div>
+  );
+}
+
+/** A small four-point spark, muted so it reads as a mark, not a button. */
+function Spark() {
+  return (
+    <svg aria-hidden viewBox="0 0 10 10" className="size-2.5 text-fg-muted">
+      <path
+        d="M5 0.5C5.35 3.2 6.8 4.65 9.5 5C6.8 5.35 5.35 6.8 5 9.5C4.65 6.8 3.2 5.35 0.5 5C3.2 4.65 4.65 3.2 5 0.5Z"
+        fill="currentColor"
+      />
+    </svg>
   );
 }
 

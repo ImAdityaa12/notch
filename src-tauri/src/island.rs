@@ -97,7 +97,7 @@ pub fn set_hit_rect(state: State<IslandState>, x: f64, y: f64, w: f64, h: f64) {
 
 pub fn setup(app: &mut tauri::App) -> tauri::Result<()> {
     app.manage(IslandState {
-        rect: Mutex::new(Rect { x: 192.0, y: 8.0, w: 96.0, h: 32.0 }),
+        rect: Mutex::new(Rect { x: 180.0, y: 8.0, w: 120.0, h: 32.0 }),
         placement: Mutex::new(None),
         hidden: AtomicBool::new(false),
         paused: AtomicBool::new(false),

@@ -14,16 +14,17 @@ import { Bell, BellOff, Check, CheckCheck, Inbox, MoreHorizontal, Trash2, X } fr
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { commands } from "../lib/bridge";
+import { commands, loadAppIcons } from "../lib/bridge";
 import { ago, cn } from "../lib/format";
 import { useNow } from "../lib/hooks";
+import { Chip, IconButton, icon } from "../island/ui";
 import { useIsland, type Notice } from "../store/island";
-import { AppIcon } from "./Apps";
+import { useFittedIcon } from "../lib/iconFit";
 
 const SPRING = { type: "spring", stiffness: 420, damping: 34, mass: 0.8 } as const;
 const SOFT = { type: "spring", stiffness: 300, damping: 30 } as const;
 /** Height of the scrolling list. */
-const LIST_HEIGHT = 284;
+const LIST_HEIGHT = 292;
 
 type TabId = "all" | "unread" | "archived";
 const TABS: { id: TabId; label: string }[] = [
@@ -125,70 +126,51 @@ export function NotificationsPanel() {
 
   return (
     <Card>
-      {/* tabs; the island's bell tab already names the panel, so there is
-          no heading above them */}
-      <div className="flex items-center gap-1 border-b border-hairline px-3 pt-1">
-        <div className="flex min-w-0 flex-1 items-center gap-0.5">
+      {/* filters; the island's bell tab already names the panel, so there
+          is no heading above them */}
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-1">
           {TABS.map((t) => {
-            const active = t.id === tab;
             const count = t.id === "unread" ? unreadCount : 0;
             return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setTab(t.id)}
-                aria-current={active ? "page" : undefined}
-                className={cn(
-                  "relative shrink-0 px-2 py-2 text-13 font-medium transition-colors",
-                  active ? "text-fg" : "text-fg-muted hover:text-fg-2",
-                )}
-              >
+              <Chip key={t.id} selected={t.id === tab} onClick={() => setTab(t.id)}>
                 <span className="inline-flex items-center gap-1.5">
                   {t.label}
                   {count > 0 && (
-                    <span className="rounded-full bg-unread px-1.5 text-12 leading-4 font-semibold text-white">
+                    <span className="rounded-full bg-unread px-1.5 text-12 leading-4 font-medium text-white tabular">
                       {count}
                     </span>
                   )}
                 </span>
-                {active && (
-                  <motion.span
-                    layoutId="notif-tab"
-                    transition={reduced ? { duration: 0 } : SPRING}
-                    className="absolute inset-x-1.5 -bottom-px h-[3px] rounded-full bg-fg"
-                  />
-                )}
-              </button>
+              </Chip>
             );
           })}
         </div>
-        <button
-          type="button"
-          aria-label="Mark all as read"
-          title="Mark all as read"
-          onClick={markAllRead}
-          disabled={unreadCount === 0}
-          className="grid size-7 shrink-0 place-items-center rounded-lg text-fg-muted transition-colors hover:bg-raised-2 hover:text-fg disabled:pointer-events-none disabled:opacity-40"
-        >
-          <CheckCheck className="size-4" strokeWidth={1.5} />
-        </button>
-        <button
-          type="button"
-          aria-label="Clear all from Windows"
-          title="Clear all from Windows"
-          onClick={commands.notificationsClear}
-          disabled={list.length === 0}
-          className="grid size-7 shrink-0 place-items-center rounded-lg text-fg-muted transition-colors hover:bg-raised-2 hover:text-fg disabled:pointer-events-none disabled:opacity-40"
-        >
-          <Trash2 className="size-4" strokeWidth={1.5} />
-        </button>
+        <div className="flex items-center gap-0.5">
+          <IconButton
+            label="Mark all as read"
+            className="size-7 disabled:pointer-events-none disabled:opacity-40"
+            onClick={markAllRead}
+            disabled={unreadCount === 0}
+          >
+            <CheckCheck {...icon} />
+          </IconButton>
+          <IconButton
+            label="Clear all from Windows"
+            className="size-7 disabled:pointer-events-none disabled:opacity-40"
+            onClick={commands.notificationsClear}
+            disabled={list.length === 0}
+          >
+            <Trash2 {...icon} />
+          </IconButton>
+        </div>
       </div>
 
       {/* list */}
       <div
         data-no-drag
         style={{ height: LIST_HEIGHT }}
-        className="divide-y divide-hairline overflow-y-auto"
+        className="-mx-1 flex flex-col gap-1 overflow-y-auto px-1"
       >
         <AnimatePresence initial={false}>
           {shown.map((g) => (
@@ -235,7 +217,7 @@ function Card({ children }: { children: React.ReactNode }) {
   return (
     <div
       data-notification-panel=""
-      className="w-full overflow-hidden rounded-[18px] border border-hairline bg-raised text-fg antialiased"
+      className="flex w-full flex-col gap-2"
     >
       {children}
     </div>
@@ -275,12 +257,11 @@ function Row({
         }
       }}
       className={cn(
-        "group/row relative flex w-full cursor-default gap-3 px-4 py-3 text-left transition-colors focus-visible:ring-2 focus-visible:ring-fg/25 focus-visible:outline-none focus-visible:ring-inset",
-        group.unread ? "bg-fg/[0.04] hover:bg-fg/[0.06]" : "hover:bg-fg/[0.03]",
+        "group/row relative flex w-full cursor-default gap-3 rounded-[14px] bg-raised p-3 text-left transition-colors duration-150 ease-out hover:bg-raised-2 focus-visible:ring-2 focus-visible:ring-fg/25 focus-visible:outline-none",
       )}
     >
       <span className="grid size-8 shrink-0 place-items-center">
-        <AppIcon id={n.icon ? undefined : appId} name={n.app} size={30} src={n.icon} />
+        <NoticeIcon src={n.icon} appId={appId} name={n.app} />
       </span>
 
       <div className="min-w-0 flex-1">
@@ -296,7 +277,7 @@ function Row({
               </span>
               <span className="truncate">{n.app}</span>
               {count > 1 && (
-                <span className="ml-0.5 rounded-full bg-fg/[0.1] px-1.5 text-12 leading-4 font-medium text-fg-2">
+                <span className="ml-0.5 rounded-full bg-raised-3 px-1.5 text-12 leading-4 text-fg-2">
                   {count} updates
                 </span>
               )}
@@ -320,7 +301,7 @@ function Row({
         </div>
 
         {n.body && (
-          <p className="m-0 mt-2 line-clamp-3 rounded-[10px] bg-fg/[0.05] px-2.5 py-1.5 text-12 leading-[1.5] text-fg-2">
+          <p className="m-0 mt-2 line-clamp-3 rounded-[10px] bg-raised-2 px-2.5 py-1.5 text-12 leading-[1.5] text-fg-2 group-hover/row:bg-raised-3">
             {n.body}
           </p>
         )}
@@ -439,9 +420,9 @@ function RowMenu({
           setOpen((o) => !o);
         }}
         className={cn(
-          "grid size-6 place-items-center rounded-[7px] transition-colors hover:bg-fg/[0.12] hover:text-fg focus-visible:opacity-100",
+          "grid size-6 place-items-center rounded-[7px] transition-colors hover:bg-raised-3 hover:text-fg focus-visible:opacity-100",
           open
-            ? "bg-fg/[0.12] text-fg"
+            ? "bg-raised-3 text-fg"
             : "text-fg-muted opacity-70 group-hover/row:opacity-100",
         )}
       >
@@ -490,11 +471,41 @@ function RowMenu({
 function Empty({ icon, title, detail }: { icon: React.ReactNode; title: string; detail: string }) {
   return (
     <div className="flex flex-col items-center gap-2 px-6 py-10 text-center">
-      <span className="grid size-10 place-items-center rounded-xl bg-fg/[0.06] text-fg-muted">
+      <span className="grid size-10 place-items-center rounded-xl bg-raised text-fg-muted">
         {icon}
       </span>
       <p className="m-0 text-13 font-medium text-fg">{title}</p>
       <p className="m-0 max-w-[280px] text-12 text-fg-muted">{detail}</p>
     </div>
+  );
+}
+
+/** Every app's icon at one size: full tiles fill the frame, glyphs are
+ *  trimmed of their empty margin and centred on a soft tile. */
+function NoticeIcon({ src, appId, name }: { src?: string | null; appId?: string; name: string }) {
+  const cached = useIsland((s) => (appId ? s.appIcons[appId] : undefined));
+  useEffect(() => {
+    if (!src && appId) loadAppIcons([appId]);
+  }, [src, appId]);
+  const fitted = useFittedIcon(src ?? cached);
+
+  if (fitted?.tile) {
+    return (
+      <img
+        src={fitted.url}
+        alt=""
+        draggable={false}
+        className="size-8 shrink-0 rounded-[9px] object-cover"
+      />
+    );
+  }
+  return (
+    <span className="grid size-8 shrink-0 place-items-center rounded-[9px] bg-raised-2 group-hover/row:bg-raised-3">
+      {fitted ? (
+        <img src={fitted.url} alt="" draggable={false} className="size-5 object-contain" />
+      ) : (
+        <span className="text-13 font-medium text-fg-2">{name.trim().charAt(0).toUpperCase() || "?"}</span>
+      )}
+    </span>
   );
 }

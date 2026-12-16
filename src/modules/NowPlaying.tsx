@@ -33,8 +33,8 @@ export function MediaCompact() {
   const color = useArtColor(media?.art ?? null);
   if (!media) return null;
   return (
-    <div className="flex h-full items-center justify-between pr-3 pl-2">
-      <Art src={media.art} size={20} radius={6} />
+    <div className="flex h-full items-center justify-between pr-3 pl-1.5">
+      <Art src={media.art} size={20} radius={10} />
       <Waveform color={color ?? "var(--color-fg-2)"} />
     </div>
   );
