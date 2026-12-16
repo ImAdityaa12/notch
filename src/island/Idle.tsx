@@ -1,9 +1,9 @@
-// PLAN.md section 5: a quiet capsule with a small four-point spark at its
-// right end. A status dot shows at
-// the left only when something needs a glance, and pulses while live
+// PLAN.md section 5: a quiet capsule showing the time (after the BeUI
+// Dynamic Island on 21st.dev). A status dot sits beside the time only when
+// something needs a glance, and pulses while live
 // (dot 1.1 s, from the Dynamic Island Loader by su2491251 on 21st.dev).
 // Driven by the shared ticker.
-import { useRef, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { cn } from "../lib/format";
 import { useTicker, wave } from "../lib/ticker";
 
@@ -32,27 +32,50 @@ export function Idle({ tone, still }: { tone: Tone; still: boolean }) {
   );
 
   return (
-    <div className="flex h-full items-center justify-between px-[11px]">
-      {tone === "rest" ? (
-        <span className="size-1.5" />
-      ) : (
-        <span ref={dot} className={cn("size-1.5 rounded-full", DOT[tone])} />
+    <div className="flex h-full items-center justify-center gap-1.5">
+      {tone !== "rest" && (
+        <span ref={dot} className={cn("size-1.5 shrink-0 rounded-full", DOT[tone])} />
       )}
-      <Spark />
+      <Time />
     </div>
   );
 }
 
-/** A small four-point spark, muted so it reads as a mark, not a button. */
-function Spark() {
-  return (
-    <svg aria-hidden viewBox="0 0 10 10" className="size-2.5 text-fg-muted">
-      <path
-        d="M5 0.5C5.35 3.2 6.8 4.65 9.5 5C6.8 5.35 5.35 6.8 5 9.5C4.65 6.8 3.2 5.35 0.5 5C3.2 4.65 4.65 3.2 5 0.5Z"
-        fill="currentColor"
-      />
-    </svg>
+/** Hours and minutes in the user's locale, with any am/pm marker smaller and
+ *  muted so the digits lead. */
+function Time() {
+  const now = useMinute();
+  const parts = new Intl.DateTimeFormat([], { hour: "numeric", minute: "2-digit" }).formatToParts(
+    now,
   );
+  const digits = parts
+    .filter((p) => p.type !== "dayPeriod")
+    .map((p) => p.value)
+    .join("")
+    .trim();
+  const period = parts.find((p) => p.type === "dayPeriod")?.value;
+  return (
+    <span className="flex items-baseline gap-1 whitespace-nowrap tabular">
+      <span className="text-13 font-medium text-fg">{digits}</span>
+      {period && <span className="text-12 text-fg-muted">{period.toLowerCase()}</span>}
+    </span>
+  );
+}
+
+/** The current time, updated right as each minute turns. */
+function useMinute() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    let id = 0;
+    const tick = () => {
+      const d = new Date();
+      setNow(d);
+      id = window.setTimeout(tick, 60_000 - (d.getSeconds() * 1000 + d.getMilliseconds()) + 50);
+    };
+    tick();
+    return () => clearTimeout(id);
+  }, []);
+  return now;
 }
 
 /** The pill's slow breath, on the island's background layer: a wider,

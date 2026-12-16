@@ -64,9 +64,16 @@ const NO_DRAG = "button, a, input, textarea, select, [role=button], [role=slider
 // The window is transparent, and WebView2 sometimes leaves old pixels on
 // screen where a shrinking panel used to be (thin streaks beside the pill).
 // Giving the pill its own layer for two frames makes the compositor redraw
-// the area it covered, which clears them without a visible flicker.
+// the area it covered, which clears them without a visible flicker. It runs
+// all through the shape change (at most one in flight, so about every third
+// frame) and once more when the spring settles, so no streak lasts long
+// enough to see.
 function repaint(el: HTMLElement | null) {
-  if (!el || el.dataset.repaint) return;
+  if (!el) return;
+  if (el.dataset.repaint) {
+    el.dataset.again = "1"; // run once more after this one
+    return;
+  }
   el.dataset.repaint = "1";
   requestAnimationFrame(() => {
     el.style.willChange = "transform";
@@ -74,6 +81,10 @@ function repaint(el: HTMLElement | null) {
       requestAnimationFrame(() => {
         el.style.willChange = "";
         delete el.dataset.repaint;
+        if (el.dataset.again) {
+          delete el.dataset.again;
+          repaint(el);
+        }
       }),
     );
   });
@@ -197,7 +208,10 @@ export function Island() {
               initial={false}
               animate={{ width: size.w, height: size.h, borderRadius: size.r }}
               transition={morph}
-              onUpdate={glass ? align : undefined}
+              onUpdate={() => {
+                if (glass) align();
+                clean();
+              }}
               onAnimationComplete={clean}
               onPointerDown={onPointerDown}
               onPointerMove={onPointerMove}
