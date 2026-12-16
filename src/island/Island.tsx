@@ -25,7 +25,7 @@ import {
 } from "../store/island";
 import { Expanded } from "./Expanded";
 import { GlassFill, useGlass } from "./Glass";
-import { IDLE_MEDIA_W, Idle, useBreath, type Tone } from "./Idle";
+import { Idle, idleSize, useBreath, type Tone } from "./Idle";
 import { useIdleMedia } from "../lib/idleMedia";
 import { bubble, morph, swap } from "./motion";
 
@@ -101,8 +101,14 @@ export function Island() {
   const size =
     view.kind === "expanded"
       ? { w: EXPANDED_W, h: expandedH, r: 28 }
-      : view.kind === "idle" && idleMedia
-        ? { ...SIZE.idle, w: IDLE_MEDIA_W }
+      : view.kind === "idle"
+        ? idleSize(
+            !!idleMedia,
+            state.settings.idleText === "text" && !state.settings.idleCustom.trim()
+              ? "none"
+              : state.settings.idleText,
+            SIZE.idle,
+          )
         : SIZE[view.kind];
 
   // Hover intent, from the Rust cursor watch. Only reacts to changes, so it
@@ -178,7 +184,8 @@ export function Island() {
   const bg = useRef<HTMLDivElement>(null);
   const pill = useRef<HTMLDivElement>(null);
   const clean = () => repaint(pill.current);
-  useBreath(bg, view.kind === "idle" && !still, live);
+  // No breath under a GIF: the picture would stretch and show black at its ends.
+  useBreath(bg, view.kind === "idle" && !still && !idleMedia, live);
 
   // Press on the island (not on a control) and move to drag it somewhere
   // else. A press that does not move stays a click.

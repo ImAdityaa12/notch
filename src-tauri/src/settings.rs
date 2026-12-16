@@ -44,6 +44,10 @@ pub struct Settings {
     /// "hover" or "click".
     pub open_on: String,
     pub idle_animation: bool,
+    /// What the idle pill says: "time", "text" (idle_custom) or "none".
+    pub idle_text: String,
+    /// The user's own words for the idle pill.
+    pub idle_custom: String,
     /// "glass" (lit by the wallpaper) or "classic" (solid black).
     pub theme: String,
     /// Not stored: read from and written to the Windows Run key.
@@ -75,6 +79,8 @@ impl Default for Settings {
         Self {
             open_on: "hover".into(),
             idle_animation: true,
+            idle_text: "time".into(),
+            idle_custom: String::new(),
             theme: "glass".into(),
             autostart: false,
             modules: Modules::default(),

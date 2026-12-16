@@ -81,9 +81,6 @@ export async function setIdleMedia(blob: Blob | null) {
 /* ---------- Decoding ---------- */
 
 export type Frames = {
-  /** CSS width and height the frames were sized for. */
-  w: number;
-  h: number;
   bitmaps: ImageBitmap[];
   /** When each frame ends, in seconds from the start of the loop. */
   ends: number[];
@@ -92,9 +89,18 @@ export type Frames = {
 
 const MAX_FRAMES = 240;
 
-/** Decodes `blob` into frames `height` CSS px tall (width follows the
- *  picture's shape, up to `maxWidth`). Null while decoding or on failure. */
-export function useFrames(blob: Blob | null, height: number, maxWidth: number) {
+/** The middle part of a `iw` × `ih` picture with the shape of `w` × `h`,
+ *  as CSS object-fit: cover would show it. */
+function coverCrop(iw: number, ih: number, w: number, h: number) {
+  const scale = Math.max(w / iw, h / ih);
+  const sw = w / scale;
+  const sh = h / scale;
+  return { sx: (iw - sw) / 2, sy: (ih - sh) / 2, sw, sh };
+}
+
+/** Decodes `blob` into frames that cover `w` × `h` CSS px, cropped to the
+ *  middle like object-fit: cover. Null while decoding or on failure. */
+export function useFrames(blob: Blob | null, w: number, h: number) {
   const [frames, setFrames] = useState<Frames | null>(null);
 
   useEffect(() => {
@@ -102,16 +108,16 @@ export function useFrames(blob: Blob | null, height: number, maxWidth: number) {
     if (!blob) return;
     let cancelled = false;
     const made: ImageBitmap[] = [];
+    const dpr = window.devicePixelRatio || 1;
+    const out = {
+      resizeWidth: Math.round(w * dpr),
+      resizeHeight: Math.round(h * dpr),
+      resizeQuality: "high" as const,
+    };
 
     (async () => {
-      const dpr = window.devicePixelRatio || 1;
-      const size = (iw: number, ih: number) => {
-        const w = Math.min(maxWidth, (height * iw) / ih);
-        return { w, h: (w * ih) / iw };
-      };
       const ends: number[] = [];
       let total = 0;
-      let box = { w: height, h: height };
 
       if ("ImageDecoder" in window && (await ImageDecoder.isTypeSupported(blob.type))) {
         const decoder = new ImageDecoder({ data: blob.stream(), type: blob.type });
@@ -119,14 +125,8 @@ export function useFrames(blob: Blob | null, height: number, maxWidth: number) {
         const count = Math.min(MAX_FRAMES, decoder.tracks.selectedTrack?.frameCount ?? 1);
         for (let i = 0; i < count && !cancelled; i++) {
           const { image } = await decoder.decode({ frameIndex: i });
-          if (i === 0) box = size(image.displayWidth, image.displayHeight);
-          made.push(
-            await createImageBitmap(image, {
-              resizeWidth: Math.round(box.w * dpr),
-              resizeHeight: Math.round(box.h * dpr),
-              resizeQuality: "high",
-            }),
-          );
+          const c = coverCrop(image.displayWidth, image.displayHeight, w, h);
+          made.push(await createImageBitmap(image, c.sx, c.sy, c.sw, c.sh, out));
           // GIF frames without a delay play at 10 fps, as browsers do.
           total += (image.duration ?? 0) / 1e6 || 0.1;
           ends.push(total);
@@ -136,20 +136,14 @@ export function useFrames(blob: Blob | null, height: number, maxWidth: number) {
       } else {
         // No decoder for this type: show it as a still picture.
         const first = await createImageBitmap(blob);
-        box = size(first.width, first.height);
-        made.push(
-          await createImageBitmap(first, {
-            resizeWidth: Math.round(box.w * dpr),
-            resizeHeight: Math.round(box.h * dpr),
-            resizeQuality: "high",
-          }),
-        );
+        const c = coverCrop(first.width, first.height, w, h);
+        made.push(await createImageBitmap(first, c.sx, c.sy, c.sw, c.sh, out));
         first.close();
         total = 1;
         ends.push(1);
       }
 
-      if (!cancelled) setFrames({ ...box, bitmaps: made, ends, total });
+      if (!cancelled) setFrames({ bitmaps: made, ends, total });
     })().catch(() => {
       if (!cancelled) setFrames(null);
     });
@@ -158,7 +152,7 @@ export function useFrames(blob: Blob | null, height: number, maxWidth: number) {
       cancelled = true;
       made.forEach((b) => b.close());
     };
-  }, [blob, height, maxWidth]);
+  }, [blob, w, h]);
 
   return frames;
 }

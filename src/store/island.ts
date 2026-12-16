@@ -102,9 +102,14 @@ export const THEMES: { id: Theme; label: string }[] = [
   { id: "glass", label: "Glass" },
 ];
 
+export type IdleText = "time" | "text" | "none";
+
 export type Settings = {
   openOn: "hover" | "click";
   idleAnimation: boolean;
+  /** What the idle pill says: the time, the user's own words, or nothing. */
+  idleText: IdleText;
+  idleCustom: string;
   /** Glass is lit by the wallpaper; classic is the solid black island. */
   theme: Theme;
   autostart: boolean;
@@ -118,6 +123,8 @@ export type Settings = {
 export const defaultSettings: Settings = {
   openOn: "hover",
   idleAnimation: true,
+  idleText: "time",
+  idleCustom: "",
   theme: "glass",
   autostart: false,
   modules: {

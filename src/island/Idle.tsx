@@ -1,6 +1,7 @@
 // PLAN.md section 5: a quiet capsule showing the time (after the BeUI
-// Dynamic Island on 21st.dev), with the user's own GIF in a tile at the left
-// when one is chosen in Settings. A status dot sits beside the time only when
+// Dynamic Island on 21st.dev), the user's own words, or nothing, as chosen in
+// Settings. A GIF chosen there fills the pill behind the text. A status dot
+// sits beside the text only when
 // something needs a glance, and pulses while live
 // (dot 1.1 s, from the Dynamic Island Loader by su2491251 on 21st.dev).
 // Driven by the shared ticker.
@@ -8,14 +9,19 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { cn } from "../lib/format";
 import { frameAt, useFrames, useIdleMedia } from "../lib/idleMedia";
 import { useTicker, wave } from "../lib/ticker";
+import { useIsland, type IdleText } from "../store/island";
 
-/** Pill width when a GIF is shown (the plain clock pill is 120). */
-export const IDLE_MEDIA_W = 160;
-/** The GIF tile sits this far in from the pill's edge, so its corners follow
- *  the pill's curve (pill radius 16 − inset 4 = tile radius 12). */
-const TILE_INSET = 4;
-const TILE_H = 32 - TILE_INSET * 2;
-const TILE_MAX_W = 56;
+/** Pill size when a GIF fills it: a little larger than the plain 120 × 32
+ *  clock pill, so more of the picture shows. */
+export const IDLE_MEDIA_SIZE = { w: 184, h: 36, r: 18 };
+/** The user's own words need more room than the time. */
+const IDLE_TEXT_SIZE = { w: 168, h: 32, r: 16 };
+
+/** The idle pill's size for what it shows. */
+export function idleSize(hasMedia: boolean, text: IdleText, plain: { w: number; h: number; r: number }) {
+  if (hasMedia) return IDLE_MEDIA_SIZE;
+  return text === "text" ? IDLE_TEXT_SIZE : plain;
+}
 
 /** What the dot says: live (green, pulsing), danger-live (red, pulsing: mic
  *  or camera in use), danger (red, still: battery low) or rest (no dot). */
@@ -42,33 +48,43 @@ export function Idle({ tone, still }: { tone: Tone; still: boolean }) {
   );
 
   const media = useIdleMedia();
+  const mode = useIsland((s) => s.settings.idleText);
+  const custom = useIsland((s) => s.settings.idleCustom).trim();
   const status = tone !== "rest" && (
     <span ref={dot} className={cn("size-1.5 shrink-0 rounded-full", DOT[tone])} />
   );
+  const label =
+    mode === "time" ? (
+      <Time onPicture={!!media} />
+    ) : mode === "text" && custom ? (
+      <span className="truncate px-1 text-13 font-medium text-fg">{custom}</span>
+    ) : null;
 
   if (media) {
     return (
-      <div className="flex h-full items-center" style={{ padding: TILE_INSET }}>
-        <Tile blob={media} still={still} />
-        <div className="flex flex-1 items-center justify-center gap-1.5">
+      <div className="relative h-full w-full">
+        <Backdrop blob={media} still={still} wash={!!label || !!status} />
+        <div className="relative flex h-full min-w-0 items-center justify-center gap-1.5 px-4 [text-shadow:0_1px_3px_rgb(0_0_0/0.7)]">
           {status}
-          <Time />
+          {label}
         </div>
       </div>
     );
   }
 
   return (
-    <div className="flex h-full items-center justify-center gap-1.5">
+    <div className="flex h-full min-w-0 items-center justify-center gap-1.5 px-3">
       {status}
-      <Time />
+      {label}
     </div>
   );
 }
 
-/** The chosen GIF, drawn frame by frame from the idle ticker. */
-function Tile({ blob, still }: { blob: Blob; still: boolean }) {
-  const frames = useFrames(blob, TILE_H, TILE_MAX_W);
+/** The chosen GIF filling the pill, drawn frame by frame from the idle
+ *  ticker, under a soft dark wash (when there is text) so it stays readable. */
+function Backdrop({ blob, still, wash }: { blob: Blob; still: boolean; wash: boolean }) {
+  const { w, h } = IDLE_MEDIA_SIZE;
+  const frames = useFrames(blob, w, h);
   const canvas = useRef<HTMLCanvasElement>(null);
   const shown = useRef(-1);
 
@@ -79,7 +95,6 @@ function Tile({ blob, still }: { blob: Blob; still: boolean }) {
     const bmp = frames.bitmaps[i];
     if (!ctx || !bmp) return;
     try {
-      ctx.clearRect(0, 0, c.width, c.height);
       ctx.drawImage(bmp, 0, 0, c.width, c.height);
       shown.current = i;
     } catch {
@@ -100,23 +115,33 @@ function Tile({ blob, still }: { blob: Blob; still: boolean }) {
   );
 
   const dpr = window.devicePixelRatio || 1;
-  const w = frames?.w ?? (TILE_H * 16) / 9;
-  const h = frames?.h ?? TILE_H;
   return (
-    <canvas
-      ref={canvas}
-      aria-hidden
-      width={Math.round(w * dpr)}
-      height={Math.round(h * dpr)}
-      className={cn("shrink-0 rounded-[12px]", !frames && "bg-raised")}
-      style={{ width: w, height: h }}
-    />
+    <>
+      <canvas
+        ref={canvas}
+        aria-hidden
+        width={Math.round(w * dpr)}
+        height={Math.round(h * dpr)}
+        className={cn(
+          "absolute inset-0 h-full w-full transition-opacity duration-300",
+          frames ? "opacity-100" : "opacity-0",
+        )}
+      />
+      <div
+        aria-hidden
+        className={cn("absolute inset-0 transition-opacity duration-300", !wash && "opacity-0")}
+        style={{
+          background:
+            "radial-gradient(ellipse 60% 90% at 50% 50%, rgb(0 0 0 / 0.55), rgb(0 0 0 / 0.15) 70%, transparent)",
+        }}
+      />
+    </>
   );
 }
 
 /** Hours and minutes in the user's locale, with any am/pm marker smaller and
  *  muted so the digits lead. */
-function Time() {
+function Time({ onPicture = false }: { onPicture?: boolean }) {
   const now = useMinute();
   const parts = new Intl.DateTimeFormat([], { hour: "numeric", minute: "2-digit" }).formatToParts(
     now,
@@ -130,7 +155,11 @@ function Time() {
   return (
     <span className="flex items-baseline gap-1 whitespace-nowrap tabular">
       <span className="text-13 font-medium text-fg">{digits}</span>
-      {period && <span className="text-12 text-fg-muted">{period.toLowerCase()}</span>}
+      {period && (
+        <span className={cn("text-12", onPicture ? "text-fg/80" : "text-fg-muted")}>
+          {period.toLowerCase()}
+        </span>
+      )}
     </span>
   );
 }
