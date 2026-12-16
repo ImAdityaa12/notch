@@ -1,13 +1,14 @@
 // PLAN.md section 5: a quiet capsule showing the time (after the BeUI
 // Dynamic Island on 21st.dev), the user's own words, or nothing, as chosen in
-// Settings. A GIF chosen there fills the pill behind the text. A status dot
+// Settings. A GIF chosen there fills the pill behind the text (drawn by
+// GifBackdrop, in the island's background layer). A status dot
 // sits beside the text only when
 // something needs a glance, and pulses while live
 // (dot 1.1 s, from the Dynamic Island Loader by su2491251 on 21st.dev).
 // Driven by the shared ticker.
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { cn } from "../lib/format";
-import { frameAt, useFrames, useIdleMedia } from "../lib/idleMedia";
+import { useIdleMedia } from "../lib/idleMedia";
 import { useTicker, wave } from "../lib/ticker";
 import { useIsland, type IdleText } from "../store/island";
 
@@ -32,6 +33,11 @@ const DOT: Record<Exclude<Tone, "rest">, string> = {
   "danger-live": "bg-danger shadow-[0_0_6px_var(--color-danger)]",
   danger: "bg-danger",
 };
+
+/** Whether the idle pill shows any words (the GIF wash depends on it). */
+export function idleHasText(text: IdleText, custom: string, tone: Tone) {
+  return tone !== "rest" || text === "time" || (text === "text" && !!custom.trim());
+}
 
 export function Idle({ tone, still }: { tone: Tone; still: boolean }) {
   const live = tone === "live" || tone === "danger-live";
@@ -62,12 +68,9 @@ export function Idle({ tone, still }: { tone: Tone; still: boolean }) {
 
   if (media) {
     return (
-      <div className="relative h-full w-full">
-        <Backdrop blob={media} still={still} wash={!!label || !!status} />
-        <div className="relative flex h-full min-w-0 items-center justify-center gap-1.5 px-4 [text-shadow:0_1px_3px_rgb(0_0_0/0.7)]">
-          {status}
-          {label}
-        </div>
+      <div className="flex h-full min-w-0 items-center justify-center gap-1.5 px-4 [text-shadow:0_1px_3px_rgb(0_0_0/0.7)]">
+        {status}
+        {label}
       </div>
     );
   }
@@ -77,65 +80,6 @@ export function Idle({ tone, still }: { tone: Tone; still: boolean }) {
       {status}
       {label}
     </div>
-  );
-}
-
-/** The chosen GIF filling the pill, drawn frame by frame from the idle
- *  ticker, under a soft dark wash (when there is text) so it stays readable. */
-function Backdrop({ blob, still, wash }: { blob: Blob; still: boolean; wash: boolean }) {
-  const { w, h } = IDLE_MEDIA_SIZE;
-  const frames = useFrames(blob, w, h);
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const shown = useRef(-1);
-
-  const draw = (i: number) => {
-    const c = canvas.current;
-    if (!c || !frames || i === shown.current) return;
-    const ctx = c.getContext("2d");
-    const bmp = frames.bitmaps[i];
-    if (!ctx || !bmp) return;
-    try {
-      ctx.drawImage(bmp, 0, 0, c.width, c.height);
-      shown.current = i;
-    } catch {
-      // The frames were just replaced; the next tick draws the new ones.
-    }
-  };
-
-  useEffect(() => {
-    shown.current = -1;
-    draw(0);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [frames]);
-
-  useTicker(
-    !still && !!frames && frames.bitmaps.length > 1,
-    (t) => frames && draw(frameAt(frames, t)),
-    () => draw(0),
-  );
-
-  const dpr = window.devicePixelRatio || 1;
-  return (
-    <>
-      <canvas
-        ref={canvas}
-        aria-hidden
-        width={Math.round(w * dpr)}
-        height={Math.round(h * dpr)}
-        className={cn(
-          "absolute inset-0 h-full w-full transition-opacity duration-300",
-          frames ? "opacity-100" : "opacity-0",
-        )}
-      />
-      <div
-        aria-hidden
-        className={cn("absolute inset-0 transition-opacity duration-300", !wash && "opacity-0")}
-        style={{
-          background:
-            "radial-gradient(ellipse 60% 90% at 50% 50%, rgb(0 0 0 / 0.55), rgb(0 0 0 / 0.15) 70%, transparent)",
-        }}
-      />
-    </>
   );
 }
 

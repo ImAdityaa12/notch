@@ -1,9 +1,9 @@
 // Settings, inside the open island. Saved by Rust as JSON in the app's
 // config folder; "Start with Windows" is the current user's Run key.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Chip, Toggle } from "../island/ui";
 import { commands } from "../lib/bridge";
-import { setIdleMedia, useIdleMedia } from "../lib/idleMedia";
+import { pickIdleMedia, setIdleMedia, useIdleMedia } from "../lib/idleMedia";
 import { THEMES, useIsland, type IdleText, type Modules } from "../store/island";
 
 const IDLE_TEXT: [IdleText, string][] = [
@@ -132,21 +132,9 @@ export function SettingsPanel() {
 /** Choose a GIF (or other picture) for the idle pill, kept on this PC only. */
 function IdleGifPicker() {
   const media = useIdleMedia();
-  const input = useRef<HTMLInputElement>(null);
   return (
     <div className="flex gap-1">
-      <input
-        ref={input}
-        type="file"
-        accept="image/gif,image/webp,image/png,image/apng,image/jpeg"
-        className="hidden"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) void setIdleMedia(file);
-          e.target.value = "";
-        }}
-      />
-      <Chip selected={false} onClick={() => input.current?.click()}>
+      <Chip selected={false} onClick={pickIdleMedia}>
         {media ? "Change" : "Choose"}
       </Chip>
       {media && (

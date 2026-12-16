@@ -202,6 +202,8 @@ type State = {
   panel: "tabs" | "settings";
   /** Files are being dragged over the island. */
   dragOver: boolean;
+  /** A file dialog opened from the island is up: stay open behind it. */
+  picking: boolean;
   /** The island itself is being moved. */
   moving: boolean;
   fullscreen: boolean;
@@ -251,6 +253,7 @@ export const useIsland = create<State & Actions>()((set, get) => ({
   open: false,
   panel: "tabs",
   dragOver: false,
+  picking: false,
   moving: false,
   fullscreen: false,
   away: false,

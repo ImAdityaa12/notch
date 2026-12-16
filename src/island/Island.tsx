@@ -25,7 +25,8 @@ import {
 } from "../store/island";
 import { Expanded } from "./Expanded";
 import { GlassFill, useGlass } from "./Glass";
-import { Idle, idleSize, useBreath, type Tone } from "./Idle";
+import { GifBackdrop, type Backdrop } from "./GifBackdrop";
+import { Idle, idleHasText, idleSize, useBreath, type Tone } from "./Idle";
 import { useIdleMedia } from "../lib/idleMedia";
 import { bubble, morph, swap } from "./motion";
 
@@ -123,7 +124,7 @@ export function Island() {
     const id = setTimeout(
       () => {
         const s = useIsland.getState();
-        if (!state.hover && s.dragOver) return;
+        if (!state.hover && (s.dragOver || s.picking)) return;
         if (state.hover && s.moving) return;
         s.set({ open: state.hover });
       },
@@ -132,13 +133,27 @@ export function Island() {
     return () => clearTimeout(id);
   }, [state.hover, clickMode]);
 
+  // A file dialog opened from the island has closed: if the cursor is not
+  // back on the island, close it as leaving would have.
+  const pickingSeen = useRef(state.picking);
+  useEffect(() => {
+    if (pickingSeen.current === state.picking) return;
+    pickingSeen.current = state.picking;
+    if (state.picking || state.hover) return;
+    const id = setTimeout(() => {
+      const s = useIsland.getState();
+      if (!s.hover && !s.picking && !s.dragOver) s.set({ open: false });
+    }, CLOSE_DELAY);
+    return () => clearTimeout(id);
+  }, [state.picking, state.hover]);
+
   // Opened without the cursor on it (tray, dropped files): close if it never
   // comes.
   useEffect(() => {
-    if (!inApp || !state.open || state.hover || state.dragOver) return;
+    if (!inApp || !state.open || state.hover || state.dragOver || state.picking) return;
     const id = setTimeout(() => useIsland.getState().set({ open: false }), UNATTENDED_CLOSE);
     return () => clearTimeout(id);
-  }, [state.open, state.hover, state.dragOver]);
+  }, [state.open, state.hover, state.dragOver, state.picking]);
 
   // Pick the tab when opening: home while something plays, else the last tab.
   // Closing returns from settings to the tabs.
@@ -181,6 +196,12 @@ export function Island() {
   const live = tone === "live" || tone === "danger-live";
   // Still means no idle motion: turned off, battery saver or time away.
   const still = !state.settings.idleAnimation || state.away || !!p?.saver;
+  const backdrop: Backdrop =
+    view.kind === "idle"
+      ? idleHasText(state.settings.idleText, state.settings.idleCustom, tone)
+        ? "idle-text"
+        : "idle"
+      : "hidden";
   const bg = useRef<HTMLDivElement>(null);
   const pill = useRef<HTMLDivElement>(null);
   const clean = () => repaint(pill.current);
@@ -241,6 +262,7 @@ export function Island() {
             >
               <div ref={bg} className="absolute inset-0 overflow-hidden rounded-[inherit]">
                 <GlassFill on={glass} />
+                <GifBackdrop mode={backdrop} still={still} />
               </div>
               <div className="absolute inset-0 overflow-hidden rounded-[inherit]">
                 <AnimatePresence mode="popLayout" initial={false} onExitComplete={clean}>
