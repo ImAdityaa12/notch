@@ -26,10 +26,71 @@ export type Power = {
 
 export type Volume = { level: number; muted: boolean };
 
+export type ShelfItem = { path: string; name: string; dir: boolean; size: number; ext: string };
+
+export type Clip = {
+  id: number;
+  kind: "text" | "image";
+  text: string | null;
+  thumb: string | null;
+  width: number;
+  height: number;
+  atMs: number;
+};
+
+export type Download = { id: string; name: string; bytes: number; speed: number };
+export type Device = { id: string; name: string; battery: number | null };
+export type Privacy = { mic: string[]; camera: string[] };
+
+export type Modules = {
+  media: boolean;
+  timer: boolean;
+  shelf: boolean;
+  clipboard: boolean;
+  downloads: boolean;
+  notifications: boolean;
+  devices: boolean;
+  privacy: boolean;
+};
+
+export type Settings = {
+  openOn: "hover" | "click";
+  idleAnimation: boolean;
+  autostart: boolean;
+  modules: Modules;
+};
+
+export const defaultSettings: Settings = {
+  openOn: "hover",
+  idleAnimation: true,
+  autostart: false,
+  modules: {
+    media: true,
+    timer: true,
+    shelf: true,
+    clipboard: true,
+    downloads: true,
+    notifications: true,
+    devices: true,
+    privacy: true,
+  },
+};
+
 /** Short-lived views that replace the island's content for a moment. */
-export type TransientKind = "volume" | "charging" | "unplugged" | "caps";
-export type AlertKind = "battery-low" | "timer-done";
-export type Tab = "media" | "timer" | "system";
+export type TransientKind = "volume" | "brightness" | "charging" | "unplugged" | "caps" | "privacy";
+
+/** Alerts carry what they need to show, since the thing they describe may
+ *  be gone by the time they render (a notification, a finished download). */
+export type Alert =
+  | { kind: "battery-low"; id: number }
+  | { kind: "timer-done"; id: number }
+  | { kind: "notification"; id: number; app: string; title: string; body: string }
+  | { kind: "download-done"; id: number; name: string; path: string; bytes: number }
+  | { kind: "device"; id: number; deviceId: string; name: string; connected: boolean };
+
+type AlertInput = Alert extends infer A ? (A extends Alert ? Omit<A, "id"> : never) : never;
+
+export type Tab = "media" | "timer" | "shelf" | "clipboard" | "system";
 
 export type Timer = {
   durationMs: number;
@@ -43,13 +104,28 @@ type State = {
   media: Media | null;
   power: Power | null;
   volume: Volume | null;
+  /** 0 to 1, or null when the display has no brightness control. */
+  brightness: number | null;
   caps: boolean;
+  privacy: Privacy;
+  shelf: ShelfItem[];
+  clips: Clip[];
+  downloads: Download[];
+  devices: Device[];
+  /** "allowed", "denied", "unavailable" (no package identity) or null. */
+  notificationAccess: string | null;
+  settings: Settings;
+
   hover: boolean;
   open: boolean;
+  /** What the open panel shows: the tabs, or settings. */
+  panel: "tabs" | "settings";
+  /** Files are being dragged over the island. */
+  dragOver: boolean;
   fullscreen: boolean;
   away: boolean;
   transient: { kind: TransientKind; id: number } | null;
-  alert: { kind: AlertKind; id: number } | null;
+  alert: Alert | null;
   timer: Timer;
   tab: Tab;
 };
@@ -57,7 +133,7 @@ type State = {
 type Actions = {
   set: (patch: Partial<State>) => void;
   flash: (kind: TransientKind, ms: number) => void;
-  raise: (kind: AlertKind, ms?: number) => void;
+  raise: (alert: AlertInput, ms?: number) => void;
   dismissAlert: () => void;
   timerStart: () => void;
   timerPause: () => void;
@@ -71,9 +147,20 @@ export const useIsland = create<State & Actions>()((set, get) => ({
   media: null,
   power: null,
   volume: null,
+  brightness: null,
   caps: false,
+  privacy: { mic: [], camera: [] },
+  shelf: [],
+  clips: [],
+  downloads: [],
+  devices: [],
+  notificationAccess: null,
+  settings: defaultSettings,
+
   hover: false,
   open: false,
+  panel: "tabs",
+  dragOver: false,
   fullscreen: false,
   away: false,
   transient: null,
@@ -91,9 +178,9 @@ export const useIsland = create<State & Actions>()((set, get) => ({
     }, ms);
   },
 
-  raise: (kind, ms = 4000) => {
+  raise: (alert, ms = 4000) => {
     const id = ++seq;
-    set({ alert: { kind, id } });
+    set({ alert: { ...alert, id } as Alert });
     setTimeout(() => {
       if (get().alert?.id === id) set({ alert: null });
     }, ms);
@@ -127,15 +214,21 @@ export const useIsland = create<State & Actions>()((set, get) => ({
 
 /* ---------- What the island shows (PLAN.md section 3) ---------- */
 
-export type ViewKind =
-  | "idle"
-  | "expanded"
-  | "alert"
-  | TransientKind
-  | "media"
-  | "timer";
+export type Persistent = "media" | "download" | "timer";
 
-export type View = { kind: ViewKind; bubble: "timer" | null };
+export type ViewKind = "idle" | "expanded" | "alert" | TransientKind | Persistent;
+
+export type View = { kind: ViewKind; bubble: Persistent | null };
+
+/** Persistent activities in priority order. */
+export function persistent(s: State): Persistent[] {
+  const m = s.settings.modules;
+  const out: Persistent[] = [];
+  if (m.media && s.media?.hasSession && s.media.playing) out.push("media");
+  if (m.downloads && s.downloads.length > 0) out.push("download");
+  if (m.timer && s.timer.endsAt !== null) out.push("timer");
+  return out;
+}
 
 /** Highest priority wins: alerts, the open panel, transient OSDs, persistent
  *  activities, idle. Alerts come first so hovering one does not cover it;
@@ -145,13 +238,23 @@ export function pickView(s: State): View {
   if (s.alert) return { kind: "alert", bubble: null };
   if (s.open) return { kind: "expanded", bubble: null };
   if (s.transient) return { kind: s.transient.kind, bubble: null };
-  const playing = !!s.media?.hasSession && s.media.playing;
-  const timing = s.timer.endsAt !== null;
-  if (playing) return { kind: "media", bubble: timing ? "timer" : null };
-  if (timing) return { kind: "timer", bubble: null };
+  const [main, second] = persistent(s);
+  if (main) return { kind: main, bubble: second ?? null };
   return { kind: "idle", bubble: null };
 }
 
-export function availableTabs(s: Pick<State, "media">): Tab[] {
-  return s.media?.hasSession ? ["media", "timer", "system"] : ["timer", "system"];
+export function availableTabs(s: Pick<State, "media" | "settings">): Tab[] {
+  const m = s.settings.modules;
+  const tabs: Tab[] = [];
+  if (m.media && s.media?.hasSession) tabs.push("media");
+  if (m.timer) tabs.push("timer");
+  if (m.shelf) tabs.push("shelf");
+  if (m.clipboard) tabs.push("clipboard");
+  tabs.push("system");
+  return tabs;
+}
+
+/** Something is using the microphone or camera right now. */
+export function recording(p: Privacy) {
+  return p.mic.length > 0 || p.camera.length > 0;
 }

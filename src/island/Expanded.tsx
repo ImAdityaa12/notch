@@ -1,26 +1,43 @@
+import { ChevronLeft, Settings } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type ComponentType } from "react";
 import { timeOfDay } from "../lib/format";
 import { useNow } from "../lib/hooks";
+import { ClipboardPanel } from "../modules/Clipboard";
 import { MediaPanel } from "../modules/NowPlaying";
+import { SettingsPanel } from "../modules/Settings";
+import { ShelfPanel } from "../modules/Shelf";
 import { SystemPanel } from "../modules/System";
 import { TimerPanel } from "../modules/Timer";
 import { availableTabs, useIsland, type Tab } from "../store/island";
 import { slide } from "./motion";
 import { TabRow } from "./Tabs";
+import { IconButton, icon } from "./ui";
+
+const PANELS: Record<Tab, ComponentType> = {
+  media: MediaPanel,
+  timer: TimerPanel,
+  shelf: ShelfPanel,
+  clipboard: ClipboardPanel,
+  system: SystemPanel,
+};
 
 /** The open panel. Reports its height so the island can grow to fit, which
  *  makes the height change between tabs animate instead of snap. */
 export function Expanded({ onHeight }: { onHeight: (h: number) => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const media = useIsland((s) => s.media);
+  const settings = useIsland((s) => s.settings);
   const tab = useIsland((s) => s.tab);
+  const panel = useIsland((s) => s.panel);
   const set = useIsland((s) => s.set);
   const [dir, setDir] = useState(1);
   const now = useNow(15_000);
 
-  const tabs = availableTabs({ media });
+  const tabs = availableTabs({ media, settings });
   const current = tabs.includes(tab) ? tab : tabs[0];
+  // Settings sits to the right of every tab.
+  const key = panel === "settings" ? "settings" : current;
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -37,31 +54,49 @@ export function Expanded({ onHeight }: { onHeight: (h: number) => void }) {
     set({ tab: next });
   };
 
+  const toggleSettings = () => {
+    const opening = panel !== "settings";
+    setDir(opening ? 1 : -1);
+    set({ panel: opening ? "settings" : "tabs" });
+  };
+
+  const Panel = PANELS[current];
+
   return (
     <div ref={ref} className="flex flex-col gap-3 p-4">
-      <div className="flex items-center justify-between">
-        <TabRow tabs={tabs} active={current} onChange={go} />
-        <span className="pr-1 font-mono text-12 text-fg-muted tabular">
-          {timeOfDay(new Date(now))}
-        </span>
+      <div className="flex h-7 items-center justify-between">
+        {panel === "settings" ? (
+          <div className="flex items-center gap-1">
+            <IconButton label="Back" className="size-7" onClick={toggleSettings}>
+              <ChevronLeft {...icon} />
+            </IconButton>
+            <span className="text-13 text-fg">Settings</span>
+          </div>
+        ) : (
+          <TabRow tabs={tabs} active={current} onChange={go} />
+        )}
+        <div className="flex items-center gap-1">
+          <span className="pr-1 font-mono text-12 text-fg-muted tabular">
+            {timeOfDay(new Date(now))}
+          </span>
+          {panel !== "settings" && (
+            <IconButton label="Settings" className="size-7" onClick={toggleSettings}>
+              <Settings {...icon} />
+            </IconButton>
+          )}
+        </div>
       </div>
       <div className="relative">
         <AnimatePresence mode="popLayout" custom={dir} initial={false}>
           <motion.div
-            key={current}
+            key={key}
             custom={dir}
             variants={slide}
             initial="enter"
             animate="center"
             exit="exit"
           >
-            {current === "media" ? (
-              <MediaPanel />
-            ) : current === "timer" ? (
-              <TimerPanel />
-            ) : (
-              <SystemPanel />
-            )}
+            {panel === "settings" ? <SettingsPanel /> : <Panel />}
           </motion.div>
         </AnimatePresence>
       </div>

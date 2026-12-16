@@ -285,7 +285,7 @@ fn read_art(r: &IRandomAccessStreamReference) -> Result<String> {
 }
 
 /// Turn an app id such as `Spotify.exe` or `MSEdge` into a readable name.
-fn app_name(id: &str) -> String {
+pub(crate) fn app_name(id: &str) -> String {
     let base = id.rsplit(['\\', '!']).next().unwrap_or(id);
     let base = base.trim_end_matches(".exe").trim_end_matches(".EXE");
     let lower = base.to_lowercase();
@@ -299,6 +299,14 @@ fn app_name(id: &str) -> String {
         ("zunemusic", "Media Player"),
         ("vlc", "VLC"),
         ("applemusic", "Apple Music"),
+        ("zoom", "Zoom"),
+        ("teams", "Teams"),
+        ("discord", "Discord"),
+        ("slack", "Slack"),
+        ("obs64", "OBS"),
+        ("skype", "Skype"),
+        ("windowscamera", "Camera"),
+        ("soundrecorder", "Sound Recorder"),
     ];
     for (needle, name) in known {
         if lower.contains(needle) {

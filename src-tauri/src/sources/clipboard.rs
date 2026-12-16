@@ -1,0 +1,449 @@
+//! Clipboard history: the last 20 text and image items, in memory only.
+//!
+//! A message-only window registered with `AddClipboardFormatListener` hears
+//! every change, so nothing polls. Content that password managers mark as
+//! private (the formats Windows' own clipboard history respects) is skipped.
+//! Copying an item again happens on the same thread, because the clipboard
+//! must be opened by a window to be written.
+
+use std::{
+    collections::VecDeque,
+    sync::{
+        atomic::{AtomicIsize, AtomicU32, Ordering},
+        Mutex, OnceLock,
+    },
+    thread,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde::Serialize;
+use tauri::AppHandle;
+use windows::{
+    core::{w, PCWSTR},
+    Win32::{
+        Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, WPARAM},
+        System::{
+            DataExchange::{
+                AddClipboardFormatListener, CloseClipboard, EmptyClipboard, GetClipboardData,
+                GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
+                RegisterClipboardFormatW, SetClipboardData,
+            },
+            LibraryLoader::GetModuleHandleW,
+            Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE},
+            Ole::{CF_DIB, CF_UNICODETEXT},
+        },
+        UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, PostMessageW,
+            RegisterClassW, HWND_MESSAGE, MSG, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP,
+            WM_CLIPBOARDUPDATE, WNDCLASSW,
+        },
+    },
+};
+
+use crate::{bus::publish, settings};
+
+const MAX_ITEMS: usize = 20;
+const MAX_IMAGES: usize = 5;
+const MAX_TEXT: usize = 200_000;
+const MAX_DIB: usize = 48 * 1024 * 1024;
+const PREVIEW_CHARS: usize = 400;
+
+const WM_COPY_ITEM: u32 = WM_APP + 1;
+
+enum Data {
+    Text(String),
+    Image { dib: Vec<u8>, width: u32, height: u32, thumb: String },
+}
+
+struct Clip {
+    id: u64,
+    data: Data,
+    at_ms: f64,
+}
+
+#[derive(Default)]
+struct History {
+    items: VecDeque<Clip>,
+    next_id: u64,
+}
+
+static APP: OnceLock<AppHandle> = OnceLock::new();
+static HISTORY: Mutex<History> = Mutex::new(History { items: VecDeque::new(), next_id: 1 });
+static WINDOW: AtomicIsize = AtomicIsize::new(0);
+/// Sequence number of our own last write, so it is not recorded again.
+static OWN_SEQ: AtomicU32 = AtomicU32::new(0);
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ClipView {
+    id: u64,
+    kind: &'static str,
+    text: Option<String>,
+    thumb: Option<String>,
+    width: u32,
+    height: u32,
+    at_ms: f64,
+}
+
+#[tauri::command]
+pub fn clipboard_copy(id: u64) {
+    let hwnd = WINDOW.load(Ordering::Relaxed);
+    if hwnd != 0 {
+        unsafe {
+            let _ = PostMessageW(Some(HWND(hwnd as _)), WM_COPY_ITEM, WPARAM(id as usize), LPARAM(0));
+        }
+    }
+}
+
+#[tauri::command]
+pub fn clipboard_remove(id: u64) {
+    if let Ok(mut h) = HISTORY.lock() {
+        h.items.retain(|c| c.id != id);
+    }
+    send();
+}
+
+#[tauri::command]
+pub fn clipboard_clear() {
+    clear();
+}
+
+/// Forget everything, for example when the module is switched off.
+pub fn clear() {
+    if let Ok(mut h) = HISTORY.lock() {
+        h.items.clear();
+    }
+    send();
+}
+
+pub fn start(app: &AppHandle) {
+    let _ = APP.set(app.clone());
+    send();
+    thread::spawn(|| unsafe {
+        let Ok(module) = GetModuleHandleW(None) else { return };
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(wndproc),
+            hInstance: module.into(),
+            lpszClassName: w!("NotchClipboard"),
+            ..Default::default()
+        };
+        RegisterClassW(&class);
+        let Ok(hwnd) = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            w!("NotchClipboard"),
+            w!(""),
+            WINDOW_STYLE(0),
+            0,
+            0,
+            0,
+            0,
+            Some(HWND_MESSAGE),
+            None,
+            Some(module.into()),
+            None,
+        ) else {
+            return;
+        };
+        WINDOW.store(hwnd.0 as isize, Ordering::Relaxed);
+        if AddClipboardFormatListener(hwnd).is_err() {
+            eprintln!("clipboard listener failed");
+            return;
+        }
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            DispatchMessageW(&msg);
+        }
+    });
+}
+
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_CLIPBOARDUPDATE => {
+            on_change(hwnd);
+            LRESULT(0)
+        }
+        WM_COPY_ITEM => {
+            copy_back(hwnd, wp.0 as u64);
+            LRESULT(0)
+        }
+        _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
+    }
+}
+
+fn now_ms() -> f64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0)
+}
+
+/// Another app may hold the clipboard for a moment; try a few times.
+fn open(hwnd: HWND) -> bool {
+    for _ in 0..8 {
+        if unsafe { OpenClipboard(Some(hwnd)) }.is_ok() {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(15));
+    }
+    false
+}
+
+fn format(name: PCWSTR) -> u32 {
+    unsafe { RegisterClipboardFormatW(name) }
+}
+
+fn on_change(hwnd: HWND) {
+    let Some(app) = APP.get() else { return };
+    if !settings::enabled(app, |m| m.clipboard) {
+        return;
+    }
+    if unsafe { GetClipboardSequenceNumber() } == OWN_SEQ.load(Ordering::Relaxed) {
+        return;
+    }
+    if !open(hwnd) {
+        return;
+    }
+    let data = unsafe { read() };
+    unsafe {
+        let _ = CloseClipboard();
+    }
+    if let Some(data) = data {
+        add(data);
+        send();
+    }
+}
+
+unsafe fn read() -> Option<Data> {
+    unsafe {
+        // Formats set by password managers and other apps asking not to be
+        // recorded.
+        for name in [
+            w!("ExcludeClipboardContentFromMonitorProcessing"),
+            w!("Clipboard Viewer Ignore"),
+        ] {
+            if IsClipboardFormatAvailable(format(name)).is_ok() {
+                return None;
+            }
+        }
+        let history = format(w!("CanIncludeInClipboardHistory"));
+        if IsClipboardFormatAvailable(history).is_ok() {
+            if let Some(bytes) = global_bytes(GetClipboardData(history).ok()?) {
+                if bytes.len() >= 4 && u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) == 0 {
+                    return None;
+                }
+            }
+        }
+
+        if IsClipboardFormatAvailable(CF_UNICODETEXT.0 as u32).is_ok() {
+            let bytes = global_bytes(GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?)?;
+            let wide: Vec<u16> = bytes
+                .chunks_exact(2)
+                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .take_while(|&c| c != 0)
+                .take(MAX_TEXT)
+                .collect();
+            let text = String::from_utf16_lossy(&wide);
+            if text.trim().is_empty() {
+                return None;
+            }
+            return Some(Data::Text(text));
+        }
+
+        if IsClipboardFormatAvailable(CF_DIB.0 as u32).is_ok() {
+            let dib = global_bytes(GetClipboardData(CF_DIB.0 as u32).ok()?)?;
+            if dib.len() > MAX_DIB {
+                return None;
+            }
+            let (width, height, thumb) = thumbnail(&dib)?;
+            return Some(Data::Image { dib, width, height, thumb });
+        }
+        None
+    }
+}
+
+unsafe fn global_bytes(h: HANDLE) -> Option<Vec<u8>> {
+    let g = HGLOBAL(h.0);
+    unsafe {
+        let size = GlobalSize(g);
+        let ptr = GlobalLock(g) as *const u8;
+        if ptr.is_null() || size == 0 {
+            return None;
+        }
+        let out = std::slice::from_raw_parts(ptr, size).to_vec();
+        let _ = GlobalUnlock(g);
+        Some(out)
+    }
+}
+
+fn add(data: Data) {
+    let Ok(mut h) = HISTORY.lock() else { return };
+    // The same content again moves the old entry to the top. Apps often
+    // announce one copy several times, once per format they add.
+    match &data {
+        Data::Text(t) => h.items.retain(|c| !matches!(&c.data, Data::Text(x) if x == t)),
+        Data::Image { dib, .. } => {
+            h.items.retain(|c| !matches!(&c.data, Data::Image { dib: x, .. } if x == dib))
+        }
+    }
+    let id = h.next_id;
+    h.next_id += 1;
+    h.items.push_front(Clip { id, data, at_ms: now_ms() });
+
+    // Images are large: keep only the latest few.
+    let mut images = 0;
+    h.items.retain(|c| {
+        if matches!(c.data, Data::Image { .. }) {
+            images += 1;
+            images <= MAX_IMAGES
+        } else {
+            true
+        }
+    });
+    h.items.truncate(MAX_ITEMS);
+}
+
+fn send() {
+    let Some(app) = APP.get() else { return };
+    let views: Vec<ClipView> = HISTORY
+        .lock()
+        .map(|h| {
+            h.items
+                .iter()
+                .map(|c| match &c.data {
+                    Data::Text(t) => ClipView {
+                        id: c.id,
+                        kind: "text",
+                        text: Some(t.chars().take(PREVIEW_CHARS).collect()),
+                        thumb: None,
+                        width: 0,
+                        height: 0,
+                        at_ms: c.at_ms,
+                    },
+                    Data::Image { width, height, thumb, .. } => ClipView {
+                        id: c.id,
+                        kind: "image",
+                        text: None,
+                        thumb: Some(thumb.clone()),
+                        width: *width,
+                        height: *height,
+                        at_ms: c.at_ms,
+                    },
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    publish(app, "clipboard://items", &views);
+}
+
+/// Put an item back on the clipboard and move it to the top.
+fn copy_back(hwnd: HWND, id: u64) {
+    let payload = {
+        let Ok(mut h) = HISTORY.lock() else { return };
+        let Some(i) = h.items.iter().position(|c| c.id == id) else { return };
+        let mut clip = h.items.remove(i).unwrap();
+        clip.at_ms = now_ms();
+        let payload = match &clip.data {
+            Data::Text(t) => {
+                let mut b: Vec<u8> = t.encode_utf16().chain(Some(0)).flat_map(|c| c.to_le_bytes()).collect();
+                b.shrink_to_fit();
+                (CF_UNICODETEXT.0 as u32, b)
+            }
+            Data::Image { dib, .. } => (CF_DIB.0 as u32, dib.clone()),
+        };
+        h.items.push_front(clip);
+        payload
+    };
+    if !open(hwnd) {
+        return;
+    }
+    unsafe {
+        let _ = EmptyClipboard();
+        if let Ok(g) = GlobalAlloc(GMEM_MOVEABLE, payload.1.len()) {
+            let ptr = GlobalLock(g) as *mut u8;
+            if !ptr.is_null() {
+                std::ptr::copy_nonoverlapping(payload.1.as_ptr(), ptr, payload.1.len());
+                let _ = GlobalUnlock(g);
+                if SetClipboardData(payload.0, Some(HANDLE(g.0))).is_err() {
+                    let _ = GlobalFree(Some(g));
+                }
+            }
+        }
+        let _ = CloseClipboard();
+        OWN_SEQ.store(GetClipboardSequenceNumber(), Ordering::Relaxed);
+    }
+    send();
+}
+
+/// A small preview of a device-independent bitmap, as a 24-bit BMP data URL.
+/// Handles the 24 and 32 bit layouts that screenshots and browsers produce.
+fn thumbnail(dib: &[u8]) -> Option<(u32, u32, String)> {
+    let u32_at = |o: usize| dib.get(o..o + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
+    let i32_at = |o: usize| u32_at(o).map(|v| v as i32);
+    let header = u32_at(0)? as usize;
+    let width = i32_at(4)?;
+    let height = i32_at(8)?;
+    let bpp = dib.get(14..16).map(|b| u16::from_le_bytes([b[0], b[1]]))? as usize;
+    let compression = u32_at(16)?;
+    let colors = u32_at(32)? as usize;
+    if width <= 0 || height == 0 || !(bpp == 24 || bpp == 32) || !(compression == 0 || compression == 3) {
+        return None;
+    }
+    let (w, h) = (width as usize, height.unsigned_abs() as usize);
+    let mut offset = header + colors * 4;
+    if compression == 3 && header == 40 {
+        offset += 12;
+    }
+    let stride = (w * bpp).div_ceil(32) * 4;
+    if dib.len() < offset + stride * h {
+        return None;
+    }
+    let top_down = height < 0;
+
+    let scale = (160.0 / w as f64).min(96.0 / h as f64).min(1.0);
+    let tw = ((w as f64 * scale).round() as usize).max(1);
+    let th = ((h as f64 * scale).round() as usize).max(1);
+    let tstride = (tw * 3).div_ceil(4) * 4;
+    let mut pixels = vec![0u8; tstride * th];
+
+    for ty in 0..th {
+        let y0 = ty * h / th;
+        let y1 = ((ty + 1) * h / th).max(y0 + 1);
+        for tx in 0..tw {
+            let x0 = tx * w / tw;
+            let x1 = ((tx + 1) * w / tw).max(x0 + 1);
+            // Average a sparse grid inside the box: smooth enough, and cheap
+            // even for a 4K screenshot.
+            let (sy, sx) = (((y1 - y0) / 4).max(1), ((x1 - x0) / 4).max(1));
+            let mut sum = [0u32; 3];
+            let mut n = 0u32;
+            for y in (y0..y1).step_by(sy) {
+                let row = if top_down { y } else { h - 1 - y };
+                for x in (x0..x1).step_by(sx) {
+                    let p = offset + row * stride + x * bpp / 8;
+                    sum[0] += dib[p] as u32;
+                    sum[1] += dib[p + 1] as u32;
+                    sum[2] += dib[p + 2] as u32;
+                    n += 1;
+                }
+            }
+            // BMP rows are stored bottom-up.
+            let o = (th - 1 - ty) * tstride + tx * 3;
+            for c in 0..3 {
+                pixels[o + c] = (sum[c] / n.max(1)) as u8;
+            }
+        }
+    }
+
+    let mut bmp = Vec::with_capacity(54 + pixels.len());
+    let file_size = (54 + pixels.len()) as u32;
+    bmp.extend_from_slice(b"BM");
+    bmp.extend_from_slice(&file_size.to_le_bytes());
+    bmp.extend_from_slice(&0u32.to_le_bytes());
+    bmp.extend_from_slice(&54u32.to_le_bytes());
+    bmp.extend_from_slice(&40u32.to_le_bytes());
+    bmp.extend_from_slice(&(tw as i32).to_le_bytes());
+    bmp.extend_from_slice(&(th as i32).to_le_bytes());
+    bmp.extend_from_slice(&1u16.to_le_bytes());
+    bmp.extend_from_slice(&24u16.to_le_bytes());
+    bmp.extend_from_slice(&[0u8; 24]);
+    bmp.extend_from_slice(&pixels);
+    Some((w as u32, h as u32, format!("data:image/bmp;base64,{}", STANDARD.encode(&bmp))))
+}

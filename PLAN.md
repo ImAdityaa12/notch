@@ -281,10 +281,14 @@ notch/
 | M0 | Project setup | Done. Tauri 2.13, React 19, Vite 8, Tailwind 4, Motion, Geist, lucide |
 | M1 | Island shell | Done. Placement, click-through with hover from Rust, the morph, idle loop, pause rules |
 | M2 | Now Playing | Built, not yet tested with a real player: SMTC session picking, artwork, controls, seek, live waveform from the output peak meter, art-tinted progress bar |
-| M3 | Volume, brightness, battery, Caps Lock | Volume, battery and Caps Lock done and tested. Brightness not started |
-| M4 | Tabs, Timer, Shelf, Clipboard | Tabs and Timer done (with split bubble and done alert). Shelf and Clipboard not started |
-| M5 | Fullscreen hide, settings, tray, autostart, notifications | Fullscreen hide, tray (Quit) and single instance done. Settings, autostart, notifications not started |
+| M3 | Volume, brightness, battery, Caps Lock | Done. Brightness through WMI events (no polling), slider in System, OSD on change |
+| M4 | Tabs, Timer, Shelf, Clipboard | Done. Tabs became icons with the active label (five did not fit as text). Shelf with drop in, native drag out (`drag` crate) and a saved list; clipboard history with image thumbnails and private-content skipping; downloads from partial files |
+| M5 | Fullscreen hide, settings, tray, autostart, notifications | Done. Settings view and JSON file, tray Settings / Pause / Quit, autostart through the HKCU Run key, notifications through `UserNotificationListener` (access was granted unpackaged on the dev machine; other Windows builds may need MSIX). Also mic and camera in use, Bluetooth audio connect and battery |
 | M6 | Polish and release | Not started |
+
+Not built: the optional calendar module (section 7, phase 3).
+
+Tested in the running app (Dec 2026): brightness read and set, clipboard text and image capture and copy back, download progress and the finished alert, shelf add, save and clear, settings saved and autostart detected. Not yet tested by hand: dropping files from Explorer onto the island, dragging shelf files out, a Bluetooth device connecting, an app starting to use the microphone, and a live notification.
 
 ### Measured performance (release build, 12-core laptop, Dec 2026)
 

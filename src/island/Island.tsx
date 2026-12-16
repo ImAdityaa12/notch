@@ -1,12 +1,28 @@
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { commands } from "../lib/bridge";
-import { MediaCompact } from "../modules/NowPlaying";
+import { commands, inApp } from "../lib/bridge";
+import { DownloadBubble, DownloadCompact } from "../modules/Downloads";
+import { MediaBubble, MediaCompact } from "../modules/NowPlaying";
 import { TimerCompact, TimerRing } from "../modules/Timer";
-import { AlertView, CapsOsd, ChargingOsd, UnpluggedOsd, VolumeOsd } from "../modules/Transient";
-import { availableTabs, pickView, useIsland, type ViewKind } from "../store/island";
+import {
+  AlertView,
+  BrightnessOsd,
+  CapsOsd,
+  ChargingOsd,
+  PrivacyOsd,
+  UnpluggedOsd,
+  VolumeOsd,
+} from "../modules/Transient";
+import {
+  availableTabs,
+  pickView,
+  recording,
+  useIsland,
+  type Persistent,
+  type ViewKind,
+} from "../store/island";
 import { Expanded } from "./Expanded";
-import { Idle, useBreath } from "./Idle";
+import { Idle, useBreath, type Tone } from "./Idle";
 import { bubble, morph, swap } from "./motion";
 
 /** Must match the window width in tauri.conf.json. */
@@ -21,7 +37,10 @@ const SIZE: Record<Exclude<ViewKind, "expanded">, { w: number; h: number; r: num
   idle: { w: 96, h: 32, r: 16 },
   media: { w: 288, h: 36, r: 18 },
   timer: { w: 200, h: 36, r: 18 },
+  download: { w: 240, h: 36, r: 18 },
   volume: { w: 240, h: 36, r: 18 },
+  brightness: { w: 240, h: 36, r: 18 },
+  privacy: { w: 288, h: 36, r: 18 },
   charging: { w: 288, h: 36, r: 18 },
   unplugged: { w: 288, h: 36, r: 18 },
   caps: { w: 200, h: 36, r: 18 },
@@ -32,6 +51,8 @@ const SIZE: Record<Exclude<ViewKind, "expanded">, { w: number; h: number; r: num
  *  cursor across the top of the screen does not open it. */
 const OPEN_DELAY = 150;
 const CLOSE_DELAY = 250;
+/** Opened from the tray: close again if the cursor never comes to it. */
+const UNATTENDED_CLOSE = 8000;
 
 export function Island() {
   const state = useIsland();
@@ -43,24 +64,44 @@ export function Island() {
     view.kind === "expanded" ? { w: EXPANDED_W, h: expandedH, r: 28 } : SIZE[view.kind];
 
   // Hover intent, from the Rust cursor watch. Only reacts to changes, so it
-  // does not close the island on first render.
+  // does not close the island on first render. In click mode hovering does
+  // not open it, but leaving still closes it. Files dragged over keep it open.
   const hoverSeen = useRef(state.hover);
+  const clickMode = state.settings.openOn === "click";
   useEffect(() => {
     if (hoverSeen.current === state.hover) return;
     hoverSeen.current = state.hover;
+    if (state.hover && clickMode) return;
     const id = setTimeout(
-      () => useIsland.getState().set({ open: state.hover }),
+      () => {
+        const s = useIsland.getState();
+        if (!state.hover && s.dragOver) return;
+        s.set({ open: state.hover });
+      },
       state.hover ? OPEN_DELAY : CLOSE_DELAY,
     );
     return () => clearTimeout(id);
-  }, [state.hover]);
+  }, [state.hover, clickMode]);
+
+  // Opened without the cursor on it (tray, dropped files): close if it never
+  // comes.
+  useEffect(() => {
+    if (!inApp || !state.open || state.hover || state.dragOver) return;
+    const id = setTimeout(() => useIsland.getState().set({ open: false }), UNATTENDED_CLOSE);
+    return () => clearTimeout(id);
+  }, [state.open, state.hover, state.dragOver]);
 
   // Pick the tab when opening: what is playing first, else the last tab.
+  // Closing returns from settings to the tabs.
   useEffect(() => {
-    if (!state.open) return;
     const s = useIsland.getState();
+    if (!state.open) {
+      if (s.panel !== "tabs") s.set({ panel: "tabs" });
+      return;
+    }
+    if (s.panel === "settings" || s.dragOver) return;
     const tabs = availableTabs(s);
-    if (s.media?.playing) s.set({ tab: "media" });
+    if (s.media?.playing && tabs.includes("media")) s.set({ tab: "media" });
     else if (!tabs.includes(s.tab)) s.set({ tab: tabs[0] });
   }, [state.open]);
 
@@ -70,11 +111,22 @@ export function Island() {
     commands.setHitRect((WIN_W - total) / 2, TOP, total, size.h);
   }, [total, size.h]);
 
-  // Live means something is happening: charging, not sitting plugged in at
-  // 100%. Still means pause the idle motion: battery saver or time away.
-  const live =
-    !!state.power?.hasBattery && state.power.charging && state.power.percent < 100;
-  const still = state.away || !!state.power?.saver;
+  // The live dot (PLAN.md section 1): red and pulsing while the microphone
+  // or camera is in use, green and pulsing while charging (not sitting
+  // plugged in at 100%), red and still when the battery is low.
+  const p = state.power;
+  const charging = !!p?.hasBattery && p.charging && p.percent < 100;
+  const low = !!p?.hasBattery && !p.charging && p.percent <= 20;
+  const tone: Tone = recording(state.privacy)
+    ? "danger-live"
+    : charging
+      ? "live"
+      : low
+        ? "danger"
+        : "rest";
+  const live = tone === "live" || tone === "danger-live";
+  // Still means no idle motion: turned off, battery saver or time away.
+  const still = !state.settings.idleAnimation || state.away || !!p?.saver;
   const bg = useRef<HTMLDivElement>(null);
   useBreath(bg, view.kind === "idle" && !still, live);
 
@@ -110,7 +162,7 @@ export function Island() {
                       height: view.kind === "expanded" ? "auto" : size.h,
                     }}
                   >
-                    <Content kind={view.kind} live={live} still={still} onHeight={onHeight} />
+                    <Content kind={view.kind} tone={tone} still={still} onHeight={onHeight} />
                   </div>
                 </motion.div>
               </AnimatePresence>
@@ -129,7 +181,7 @@ export function Island() {
                 exit="hidden"
                 transition={morph}
               >
-                <TimerRing size={20} stroke={2} />
+                <Bubble kind={view.bubble} />
               </motion.div>
             )}
           </AnimatePresence>
@@ -139,26 +191,38 @@ export function Island() {
   );
 }
 
+function Bubble({ kind }: { kind: Persistent }) {
+  if (kind === "media") return <MediaBubble />;
+  if (kind === "download") return <DownloadBubble />;
+  return <TimerRing size={20} stroke={2} />;
+}
+
 function Content({
   kind,
-  live,
+  tone,
   still,
   onHeight,
 }: {
   kind: ViewKind;
-  live: boolean;
+  tone: Tone;
   still: boolean;
   onHeight: (h: number) => void;
 }) {
   switch (kind) {
     case "idle":
-      return <Idle live={live} still={still} />;
+      return <Idle tone={tone} still={still} />;
     case "expanded":
       return <Expanded onHeight={onHeight} />;
     case "alert":
       return <AlertView />;
     case "volume":
       return <VolumeOsd />;
+    case "brightness":
+      return <BrightnessOsd />;
+    case "privacy":
+      return <PrivacyOsd />;
+    case "download":
+      return <DownloadCompact />;
     case "charging":
       return <ChargingOsd />;
     case "unplugged":

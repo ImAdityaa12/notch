@@ -32,3 +32,32 @@ export function timeOfDay(date: Date) {
 export function cn(...parts: (string | false | null | undefined)[]) {
   return parts.filter(Boolean).join(" ");
 }
+
+/** 812 KB, 12.4 MB, 1.2 GB. */
+export function bytes(n: number) {
+  if (n < 1024) return `${n} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let v = n / 1024;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
+}
+
+/** "Now", "4 min", "2 h", "3 d": how long ago. */
+export function ago(ms: number, now = Date.now()) {
+  const s = Math.max(0, (now - ms) / 1000);
+  if (s < 60) return "Now";
+  if (s < 3600) return `${Math.floor(s / 60)} min`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h`;
+  return `${Math.floor(s / 86400)} d`;
+}
+
+/** "Zoom and Teams", "Zoom, Teams and 1 more". */
+export function names(list: string[]) {
+  if (list.length <= 1) return list[0] ?? "";
+  if (list.length === 2) return `${list[0]} and ${list[1]}`;
+  return `${list[0]}, ${list[1]} and ${list.length - 2} more`;
+}

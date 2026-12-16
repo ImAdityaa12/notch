@@ -1,28 +1,47 @@
 mod bus;
 mod island;
+mod settings;
+mod shelf;
 mod sources;
 
 use tauri::{
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
+    AppHandle, Emitter,
 };
 
 pub fn run() {
     tauri::Builder::default()
-        // A second launch exits quietly instead of drawing a second island.
-        .plugin(tauri_plugin_single_instance::init(|_app, _args, _cwd| {}))
+        // A second launch opens the settings of the running copy instead of
+        // drawing a second island.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            let _ = app.emit("island://settings", ());
+        }))
         .manage(bus::Snapshot::default())
         .invoke_handler(tauri::generate_handler![
             bus::snapshot,
             island::set_hit_rect,
+            settings::set_settings,
+            shelf::shelf_add,
+            shelf::shelf_remove,
+            shelf::shelf_clear,
+            shelf::shelf_drag,
+            shelf::open_path,
+            shelf::reveal_path,
             sources::media::media_command,
             sources::media::media_seek,
             sources::audio::set_volume,
             sources::audio::toggle_mute,
             sources::audio::set_meter,
+            sources::brightness::set_brightness,
+            sources::clipboard::clipboard_copy,
+            sources::clipboard::clipboard_remove,
+            sources::clipboard::clipboard_clear,
         ])
         .setup(|app| {
+            settings::setup(app.handle());
             island::setup(app)?;
+            shelf::setup(app.handle());
             setup_tray(app)?;
             sources::start(app.handle());
             Ok(())
@@ -32,16 +51,28 @@ pub fn run() {
 }
 
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
+    let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
+    let pause = MenuItem::with_id(app, "pause", "Pause", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Notch", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&quit])?;
+    let menu = Menu::with_items(app, &[&settings, &pause, &quit])?;
+    let pause_item = pause.clone();
     let mut tray = TrayIconBuilder::with_id("main")
         .tooltip("Notch")
         .menu(&menu)
         .show_menu_on_left_click(true)
-        .on_menu_event(|app, event| {
-            if event.id.as_ref() == "quit" {
-                app.exit(0);
+        .on_menu_event(move |app: &AppHandle, event| match event.id.as_ref() {
+            "settings" => {
+                island::set_hidden(app, island::Hide::Paused, false);
+                let _ = pause_item.set_text("Pause");
+                let _ = app.emit("island://settings", ());
             }
+            "pause" => {
+                let paused = !island::is_paused(app);
+                island::set_hidden(app, island::Hide::Paused, paused);
+                let _ = pause_item.set_text(if paused { "Resume" } else { "Pause" });
+            }
+            "quit" => app.exit(0),
+            _ => {}
         });
     if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());

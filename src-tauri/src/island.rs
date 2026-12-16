@@ -41,7 +41,41 @@ struct Placement {
 pub struct IslandState {
     rect: Mutex<Rect>,
     placement: Mutex<Option<Placement>>,
-    pub hidden: AtomicBool,
+    hidden: AtomicBool,
+    /// Paused from the tray menu.
+    paused: AtomicBool,
+    /// A fullscreen game, video or presentation is running.
+    fullscreen: AtomicBool,
+}
+
+pub enum Hide {
+    Paused,
+    Fullscreen,
+}
+
+/// Hide or show the island. It is shown only when neither reason applies.
+pub fn set_hidden(app: &AppHandle, why: Hide, on: bool) {
+    let state = app.state::<IslandState>();
+    match why {
+        Hide::Paused => state.paused.store(on, Ordering::Relaxed),
+        Hide::Fullscreen => state.fullscreen.store(on, Ordering::Relaxed),
+    }
+    let hidden = state.paused.load(Ordering::Relaxed) || state.fullscreen.load(Ordering::Relaxed);
+    if state.hidden.swap(hidden, Ordering::Relaxed) == hidden {
+        return;
+    }
+    if let Some(win) = app.get_webview_window(LABEL) {
+        if hidden {
+            let _ = win.set_ignore_cursor_events(true);
+            let _ = win.hide();
+        } else {
+            let _ = win.show();
+        }
+    }
+}
+
+pub fn is_paused(app: &AppHandle) -> bool {
+    app.state::<IslandState>().paused.load(Ordering::Relaxed)
 }
 
 /// The UI reports where the pill is, in CSS pixels relative to the window.
@@ -57,6 +91,8 @@ pub fn setup(app: &mut tauri::App) -> tauri::Result<()> {
         rect: Mutex::new(Rect { x: 192.0, y: 8.0, w: 96.0, h: 32.0 }),
         placement: Mutex::new(None),
         hidden: AtomicBool::new(false),
+        paused: AtomicBool::new(false),
+        fullscreen: AtomicBool::new(false),
     });
     let win = app
         .get_webview_window(LABEL)

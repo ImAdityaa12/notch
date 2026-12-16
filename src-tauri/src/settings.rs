@@ -1,0 +1,201 @@
+//! User settings, kept as JSON in the app's config folder. Sources read them
+//! through `enabled`, so a module that is switched off stops collecting data
+//! (clipboard history most of all), not just stops showing it.
+
+use std::{fs, path::PathBuf, sync::RwLock};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tauri::{AppHandle, Manager, State};
+
+use crate::bus::publish;
+
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Modules {
+    pub media: bool,
+    pub timer: bool,
+    pub shelf: bool,
+    pub clipboard: bool,
+    pub downloads: bool,
+    pub notifications: bool,
+    pub devices: bool,
+    pub privacy: bool,
+}
+
+impl Default for Modules {
+    fn default() -> Self {
+        Self {
+            media: true,
+            timer: true,
+            shelf: true,
+            clipboard: true,
+            downloads: true,
+            notifications: true,
+            devices: true,
+            privacy: true,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    /// "hover" or "click".
+    pub open_on: String,
+    pub idle_animation: bool,
+    /// Not stored: read from and written to the Windows Run key.
+    #[serde(skip_deserializing)]
+    pub autostart: bool,
+    pub modules: Modules,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            open_on: "hover".into(),
+            idle_animation: true,
+            autostart: false,
+            modules: Modules::default(),
+        }
+    }
+}
+
+pub struct SettingsState(RwLock<Settings>);
+
+fn path(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_config_dir().ok().map(|d| d.join("settings.json"))
+}
+
+pub fn setup(app: &AppHandle) {
+    let mut s: Settings = path(app)
+        .and_then(|p| fs::read_to_string(p).ok())
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    s.autostart = autostart::enabled();
+    app.manage(SettingsState(RwLock::new(s.clone())));
+    publish(app, "settings://state", &s);
+}
+
+pub fn get(app: &AppHandle) -> Settings {
+    app.state::<SettingsState>().0.read().map(|s| s.clone()).unwrap_or_default()
+}
+
+/// Whether a module is on. Cheap enough to call from a polling loop.
+pub fn enabled(app: &AppHandle, pick: fn(&Modules) -> bool) -> bool {
+    app.try_state::<SettingsState>()
+        .and_then(|s| s.0.read().ok().map(|s| pick(&s.modules)))
+        .unwrap_or(true)
+}
+
+/// Merge a partial settings object from the UI, save and publish the result.
+#[tauri::command]
+pub fn set_settings(app: AppHandle, state: State<SettingsState>, patch: Value) -> Result<(), String> {
+    let current = get(&app);
+    let mut merged = serde_json::to_value(&current).map_err(|e| e.to_string())?;
+    merge(&mut merged, patch);
+    let mut next: Settings = serde_json::from_value(merged.clone()).map_err(|e| e.to_string())?;
+    // `autostart` is skipped when reading, so take it from the merged value.
+    next.autostart = merged["autostart"].as_bool().unwrap_or(current.autostart);
+
+    if next.autostart != current.autostart {
+        autostart::set(next.autostart).map_err(|e| e.to_string())?;
+        next.autostart = autostart::enabled();
+    }
+    if let Some(p) = path(&app) {
+        if let Some(dir) = p.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        let _ = fs::write(p, serde_json::to_string_pretty(&next).unwrap_or_default());
+    }
+    if let Ok(mut s) = state.0.write() {
+        *s = next.clone();
+    }
+    // Turning clipboard history off also forgets what it had recorded.
+    if current.modules.clipboard && !next.modules.clipboard {
+        crate::sources::clipboard::clear();
+    }
+    publish(&app, "settings://state", &next);
+    Ok(())
+}
+
+fn merge(base: &mut Value, patch: Value) {
+    match (base, patch) {
+        (Value::Object(b), Value::Object(p)) => {
+            for (k, v) in p {
+                merge(b.entry(k).or_insert(Value::Null), v);
+            }
+        }
+        (b, p) => *b = p,
+    }
+}
+
+/// Start with Windows, through the current user's Run key. No installer
+/// step or admin rights needed.
+mod autostart {
+    use windows::{
+        core::{w, PCWSTR},
+        Win32::System::Registry::{
+            RegCloseKey, RegDeleteValueW, RegGetValueW, RegOpenKeyExW, RegSetValueExW, HKEY,
+            HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ, RRF_RT_REG_SZ,
+        },
+    };
+
+    const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+    const NAME: PCWSTR = w!("Notch");
+
+    /// The command line this copy of Notch registers.
+    fn command() -> std::io::Result<String> {
+        Ok(format!("\"{}\"", std::env::current_exe()?.display()))
+    }
+
+    fn read() -> Option<String> {
+        let mut buf = [0u16; 1024];
+        let mut size = (buf.len() * 2) as u32;
+        unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                RUN,
+                NAME,
+                RRF_RT_REG_SZ,
+                None,
+                Some(buf.as_mut_ptr().cast()),
+                Some(&mut size),
+            )
+            .ok()
+            .ok()?;
+        }
+        let len = (size as usize / 2).saturating_sub(1);
+        Some(String::from_utf16_lossy(&buf[..len]))
+    }
+
+    /// On only when the Run entry starts this executable, so another
+    /// program's entry of the same name is never reported or removed.
+    pub fn enabled() -> bool {
+        match (read(), command()) {
+            (Some(v), Ok(c)) => v.eq_ignore_ascii_case(&c),
+            _ => false,
+        }
+    }
+
+    pub fn set(on: bool) -> std::io::Result<()> {
+        let mut key = HKEY::default();
+        unsafe {
+            RegOpenKeyExW(HKEY_CURRENT_USER, RUN, None, KEY_SET_VALUE, &mut key)
+                .ok()
+                .map_err(std::io::Error::other)?;
+            let result = if on {
+                let value = command()?;
+                let wide: Vec<u16> = value.encode_utf16().chain(Some(0)).collect();
+                let bytes = std::slice::from_raw_parts(wide.as_ptr().cast::<u8>(), wide.len() * 2);
+                RegSetValueExW(key, NAME, None, REG_SZ, Some(bytes))
+            } else if enabled() {
+                RegDeleteValueW(key, NAME)
+            } else {
+                windows::Win32::Foundation::ERROR_SUCCESS
+            };
+            let _ = RegCloseKey(key);
+            result.ok().map_err(std::io::Error::other)
+        }
+    }
+}
