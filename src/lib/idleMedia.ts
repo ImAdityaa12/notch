@@ -7,6 +7,7 @@
 // frames are decoded once, at the small size the pill shows them, and the
 // idle ticker draws them (15 fps, paused with the other idle motion).
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { useIsland } from "../store/island";
 
 const DB = "notch";
 const STORE = "files";
@@ -78,9 +79,48 @@ export async function setIdleMedia(blob: Blob | null) {
   emit();
 }
 
+/* ---------- Choosing a file ---------- */
+
+let input: HTMLInputElement | null = null;
+
+/** Opens the file dialog and keeps what the user picks. The input lives on
+ *  the page, not in the Settings panel, and the island holds open while the
+ *  dialog is up (`picking`): moving the cursor to the dialog would otherwise
+ *  close the island and drop the choice. */
+export function pickIdleMedia() {
+  const done = () => useIsland.getState().set({ picking: false });
+  if (!input) {
+    input = document.createElement("input");
+    input.type = "file";
+    input.accept = "image/gif,image/webp,image/png,image/apng,image/jpeg";
+    input.style.display = "none";
+    document.body.appendChild(input);
+    input.addEventListener("change", () => {
+      const file = input?.files?.[0];
+      if (file) void setIdleMedia(file);
+      if (input) input.value = "";
+      done();
+    });
+    input.addEventListener("cancel", done);
+  }
+  useIsland.getState().set({ picking: true });
+  // Backstop for a dialog closed without a "cancel" event: the window loses
+  // focus to the dialog and gets it back when the dialog goes away, and any
+  // "change" comes before that.
+  window.addEventListener(
+    "blur",
+    () => window.addEventListener("focus", () => setTimeout(done, 1000), { once: true }),
+    { once: true },
+  );
+  input.click();
+}
+
 /* ---------- Decoding ---------- */
 
 export type Frames = {
+  /** Pixel size of every frame. */
+  w: number;
+  h: number;
   bitmaps: ImageBitmap[];
   /** When each frame ends, in seconds from the start of the loop. */
   ends: number[];
@@ -88,19 +128,13 @@ export type Frames = {
 };
 
 const MAX_FRAMES = 240;
+/** Frames wider than this are scaled down: the island is at most 456 CSS px
+ *  wide and the picture sits under a tint, so more detail is wasted memory. */
+const MAX_WIDTH = 360;
 
-/** The middle part of a `iw` × `ih` picture with the shape of `w` × `h`,
- *  as CSS object-fit: cover would show it. */
-function coverCrop(iw: number, ih: number, w: number, h: number) {
-  const scale = Math.max(w / iw, h / ih);
-  const sw = w / scale;
-  const sh = h / scale;
-  return { sx: (iw - sw) / 2, sy: (ih - sh) / 2, sw, sh };
-}
-
-/** Decodes `blob` into frames that cover `w` × `h` CSS px, cropped to the
- *  middle like object-fit: cover. Null while decoding or on failure. */
-export function useFrames(blob: Blob | null, w: number, h: number) {
+/** Decodes `blob` into frames at its own shape, at most MAX_WIDTH px wide.
+ *  Null while decoding or on failure. */
+export function useFrames(blob: Blob | null) {
   const [frames, setFrames] = useState<Frames | null>(null);
 
   useEffect(() => {
@@ -108,16 +142,15 @@ export function useFrames(blob: Blob | null, w: number, h: number) {
     if (!blob) return;
     let cancelled = false;
     const made: ImageBitmap[] = [];
-    const dpr = window.devicePixelRatio || 1;
-    const out = {
-      resizeWidth: Math.round(w * dpr),
-      resizeHeight: Math.round(h * dpr),
-      resizeQuality: "high" as const,
+    const fit = (iw: number, ih: number) => {
+      const w = Math.min(MAX_WIDTH, iw);
+      return { w: Math.round(w), h: Math.round((w * ih) / iw) };
     };
 
     (async () => {
       const ends: number[] = [];
       let total = 0;
+      let box = { w: 1, h: 1 };
 
       if ("ImageDecoder" in window && (await ImageDecoder.isTypeSupported(blob.type))) {
         const decoder = new ImageDecoder({ data: blob.stream(), type: blob.type });
@@ -125,8 +158,14 @@ export function useFrames(blob: Blob | null, w: number, h: number) {
         const count = Math.min(MAX_FRAMES, decoder.tracks.selectedTrack?.frameCount ?? 1);
         for (let i = 0; i < count && !cancelled; i++) {
           const { image } = await decoder.decode({ frameIndex: i });
-          const c = coverCrop(image.displayWidth, image.displayHeight, w, h);
-          made.push(await createImageBitmap(image, c.sx, c.sy, c.sw, c.sh, out));
+          if (i === 0) box = fit(image.displayWidth, image.displayHeight);
+          made.push(
+            await createImageBitmap(image, {
+              resizeWidth: box.w,
+              resizeHeight: box.h,
+              resizeQuality: "high",
+            }),
+          );
           // GIF frames without a delay play at 10 fps, as browsers do.
           total += (image.duration ?? 0) / 1e6 || 0.1;
           ends.push(total);
@@ -136,14 +175,20 @@ export function useFrames(blob: Blob | null, w: number, h: number) {
       } else {
         // No decoder for this type: show it as a still picture.
         const first = await createImageBitmap(blob);
-        const c = coverCrop(first.width, first.height, w, h);
-        made.push(await createImageBitmap(first, c.sx, c.sy, c.sw, c.sh, out));
+        box = fit(first.width, first.height);
+        made.push(
+          await createImageBitmap(first, {
+            resizeWidth: box.w,
+            resizeHeight: box.h,
+            resizeQuality: "high",
+          }),
+        );
         first.close();
         total = 1;
         ends.push(1);
       }
 
-      if (!cancelled) setFrames({ bitmaps: made, ends, total });
+      if (!cancelled) setFrames({ ...box, bitmaps: made, ends, total });
     })().catch(() => {
       if (!cancelled) setFrames(null);
     });
@@ -152,7 +197,7 @@ export function useFrames(blob: Blob | null, w: number, h: number) {
       cancelled = true;
       made.forEach((b) => b.close());
     };
-  }, [blob, w, h]);
+  }, [blob]);
 
   return frames;
 }
