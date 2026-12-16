@@ -215,7 +215,12 @@ const handlers: Handlers = {
     const s = store();
     // What was there at launch counts as seen; only new ones get the dot.
     if (initial && s.notificationsSeenMs === 0) {
-      s.set({ notifications: list, notificationsSeenMs: list[0]?.atMs ?? Date.now() });
+      const newest = list[0]?.atMs ?? Date.now();
+      s.set({
+        notifications: list,
+        notificationsSeenMs: newest,
+        notices: { ...s.notices, readMs: newest },
+      });
     } else s.set({ notifications: list });
   },
   "apps://list": (p) => store().set({ apps: p as AppEntry[] }),

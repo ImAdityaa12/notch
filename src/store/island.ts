@@ -175,6 +175,10 @@ type State = {
   notifications: Notice[];
   /** Newest notification time the user has seen in the panel. */
   notificationsSeenMs: number;
+  /** Read state in the panel, for this session: everything up to readMs is
+   *  read, plus `read`, minus `unread`. Archived ones are hidden from the
+   *  inbox but stay in the Windows notification center. */
+  notices: { readMs: number; read: number[]; unread: number[]; archived: number[] };
   apps: AppEntry[];
   /** Icons by app id or executable path. */
   appIcons: Record<string, string>;
@@ -228,6 +232,7 @@ export const useIsland = create<State & Actions>()((set, get) => ({
   notificationAccess: null,
   notifications: [],
   notificationsSeenMs: 0,
+  notices: { readMs: 0, read: [], unread: [], archived: [] },
   apps: [],
   appIcons: {},
   stats: null,

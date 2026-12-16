@@ -14,6 +14,8 @@
 
   --color-live: #4cc38a;
   --color-danger: #e5484d;
+  /* Unread notifications. */
+  --color-unread: #3e8cff;
 
   --font-sans: "Geist Variable", system-ui, sans-serif;
   --font-mono: "Geist Mono Variable", ui-monospace, monospace;

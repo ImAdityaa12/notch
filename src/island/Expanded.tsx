@@ -68,7 +68,7 @@ export function Expanded({ onHeight }: { onHeight: (h: number) => void }) {
 
   return (
     <div ref={ref} className="flex flex-col gap-3 p-4">
-      <div className="flex h-7 items-center justify-between">
+      <div className="flex h-10 items-center justify-between">
         {panel === "settings" ? (
           <div className="flex items-center gap-1">
             <IconButton label="Back" className="size-7" onClick={toggleSettings}>
@@ -80,7 +80,7 @@ export function Expanded({ onHeight }: { onHeight: (h: number) => void }) {
           <TabRow tabs={tabs} active={current} onChange={go} />
         )}
         <div className="flex items-center gap-1">
-          <span className="pr-1 font-mono text-12 text-fg-muted tabular">
+          <span className="pr-1 font-mono text-12 whitespace-nowrap text-fg-muted tabular">
             {timeOfDay(new Date(now))}
           </span>
           {panel !== "settings" && <ThemeButton />}
