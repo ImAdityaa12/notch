@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { Chip, Toggle } from "../island/ui";
 import { commands } from "../lib/bridge";
-import { useIsland, type Modules } from "../store/island";
+import { THEMES, useIsland, type Modules } from "../store/island";
 
 const MODULES: [keyof Modules, string][] = [
   ["media", "Now playing"],
@@ -47,6 +47,19 @@ export function SettingsPanel() {
         ) : (
           <span className="text-12 text-fg-muted">Drag the island to move it</span>
         )}
+      </Row>
+      <Row label="Theme">
+        <div className="flex gap-1">
+          {THEMES.map((t) => (
+            <Chip
+              key={t.id}
+              selected={settings.theme === t.id}
+              onClick={() => commands.setSettings({ theme: t.id })}
+            >
+              {t.label}
+            </Chip>
+          ))}
+        </div>
       </Row>
       <Row label="Idle animation">
         <Toggle

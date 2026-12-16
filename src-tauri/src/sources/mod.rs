@@ -9,6 +9,7 @@ pub mod devices;
 pub mod downloads;
 pub mod media;
 pub mod notifications;
+pub mod stats;
 pub mod system;
 
 use tauri::AppHandle;
@@ -22,4 +23,5 @@ pub fn start(app: &AppHandle) {
     downloads::start(app);
     devices::start(app);
     notifications::start(app);
+    stats::start(app);
 }

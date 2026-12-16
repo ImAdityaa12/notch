@@ -44,6 +44,8 @@ pub struct Settings {
     /// "hover" or "click".
     pub open_on: String,
     pub idle_animation: bool,
+    /// "glass" (lit by the wallpaper) or "classic" (solid black).
+    pub theme: String,
     /// Not stored: read from and written to the Windows Run key.
     #[serde(skip_deserializing)]
     pub autostart: bool,
@@ -73,6 +75,7 @@ impl Default for Settings {
         Self {
             open_on: "hover".into(),
             idle_animation: true,
+            theme: "glass".into(),
             autostart: false,
             modules: Modules::default(),
             pinned_apps: None,

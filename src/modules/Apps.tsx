@@ -3,12 +3,13 @@
 import { Check, Pencil, Plus } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useState } from "react";
-import { IconButton, icon } from "../island/ui";
+import { Dock, DockDivider, DockItem } from "../island/Dock";
+import { icon } from "../island/ui";
 import { commands, loadAppIcons } from "../lib/bridge";
 import { cn } from "../lib/format";
 import { useIsland, type AppEntry } from "../store/island";
 
-const MAX_PINNED = 14;
+const MAX_PINNED = 8;
 
 /** Pinned first by default, when the user has not picked yet: common apps
  *  that are installed. */
@@ -41,11 +42,24 @@ export function usePinned(): AppEntry[] {
 }
 
 /** An app's icon, or its first letter while the icon loads or if it has none. */
-export function AppIcon({ id, name, size, src }: { id?: string; name: string; size: number; src?: string | null }) {
+export function AppIcon({
+  id,
+  name,
+  size,
+  src,
+  noFetch,
+}: {
+  id?: string;
+  name: string;
+  size: number;
+  src?: string | null;
+  /** The caller loads the icon itself (executable paths, not app ids). */
+  noFetch?: boolean;
+}) {
   const cached = useIsland((s) => (id ? s.appIcons[id] : undefined));
   useEffect(() => {
-    if (id && !src) loadAppIcons([id]);
-  }, [id, src]);
+    if (id && !src && !noFetch) loadAppIcons([id]);
+  }, [id, src, noFetch]);
   const img = src ?? cached;
   if (img) {
     return (
@@ -68,6 +82,7 @@ export function AppIcon({ id, name, size, src }: { id?: string; name: string; si
   );
 }
 
+/** Pinned apps in a magnifying dock; the pencil at the end edits them. */
 export function QuickApps({ onEdit }: { onEdit: () => void }) {
   const pinned = usePinned();
   const loaded = useIsland((s) => s.apps.length > 0);
@@ -75,42 +90,30 @@ export function QuickApps({ onEdit }: { onEdit: () => void }) {
   useEffect(() => loadAppIcons(pinned.map((a) => a.id)), [pinned]);
 
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex items-center justify-between">
-        <span className="text-12 text-fg-muted">Quick apps</span>
-        <IconButton label="Edit quick apps" className="size-6 rounded-lg" onClick={onEdit}>
-          <Pencil size={13} strokeWidth={1.5} />
-        </IconButton>
-      </div>
-      <div className="grid grid-cols-8 gap-1">
-        {pinned.map((a) => (
-          <button
-            key={a.id}
-            type="button"
-            title={a.name}
-            aria-label={`Open ${a.name}`}
-            onClick={() => commands.appLaunch(a.id)}
-            className="group grid aspect-square place-items-center rounded-[12px] transition-[background-color,scale] duration-150 ease-out hover:bg-raised-2 active:scale-[0.94]"
-          >
-            <span className="transition-transform duration-200 ease-out group-hover:-translate-y-0.5">
-              <AppIcon id={a.id} name={a.name} size={30} />
-            </span>
-          </button>
-        ))}
-        {pinned.length < MAX_PINNED && (
-          <button
-            type="button"
-            title="Add apps"
-            aria-label="Add apps"
-            onClick={onEdit}
-            disabled={!loaded}
-            className="grid aspect-square place-items-center rounded-[12px] border border-dashed border-hairline text-fg-muted transition-[background-color,color,scale] duration-150 ease-out hover:bg-raised-2 hover:text-fg active:scale-[0.94] disabled:opacity-40"
-          >
-            <Plus {...icon} />
-          </button>
-        )}
-      </div>
-    </div>
+    <Dock>
+      {pinned.map((a) => (
+        <DockItem key={a.id} label={a.name} onClick={() => commands.appLaunch(a.id)}>
+          <DockIcon id={a.id} name={a.name} />
+        </DockItem>
+      ))}
+      <DockDivider />
+      <DockItem label={pinned.length ? "Edit apps" : "Add apps"} onClick={onEdit} disabled={!loaded}>
+        <span className="grid size-full place-items-center rounded-[12px] bg-raised-2 text-fg-2">
+          {pinned.length ? <Pencil size={16} strokeWidth={1.5} /> : <Plus {...icon} />}
+        </span>
+      </DockItem>
+    </Dock>
+  );
+}
+
+/** An app icon that fills its dock item as the item grows. */
+function DockIcon({ id, name }: { id: string; name: string }) {
+  const src = useIsland((s) => s.appIcons[id]);
+  if (src) return <img src={src} alt="" draggable={false} className="size-full object-contain" />;
+  return (
+    <span className="grid size-full place-items-center rounded-[12px] bg-raised-3 text-14 font-medium text-fg-2">
+      {name.trim().charAt(0).toUpperCase()}
+    </span>
   );
 }
 

@@ -119,25 +119,43 @@ fn keep(id: &str, name: &str) -> bool {
 /// a few milliseconds per icon.
 #[tauri::command(async)]
 pub fn app_icons(ids: Vec<String>) -> HashMap<String, String> {
+    cached_icons(ids, |id| format!("shell:AppsFolder\\{id}"))
+}
+
+/// Icons of executables by full path, for the Stats tab's top apps.
+#[tauri::command(async)]
+pub fn exe_icons(paths: Vec<String>) -> HashMap<String, String> {
+    let paths = paths.into_iter().filter(|p| p.to_lowercase().ends_with(".exe")).collect();
+    cached_icons(paths, |p| p.to_string())
+}
+
+fn cached_icons(keys: Vec<String>, parsing: fn(&str) -> String) -> HashMap<String, String> {
     let missing: Vec<String> = {
         let cache = icons().lock().unwrap();
-        ids.iter().filter(|id| !cache.contains_key(*id)).cloned().collect()
+        keys.iter().filter(|k| !cache.contains_key(*k)).cloned().collect()
     };
     if !missing.is_empty() {
         let found = on_sta(move || {
-            missing.into_iter().map(|id| { let png = icon(&id).ok(); (id, png) }).collect::<Vec<_>>()
+            missing
+                .into_iter()
+                .map(|k| {
+                    let png = icon(&parsing(&k)).ok();
+                    (k, png)
+                })
+                .collect::<Vec<_>>()
         })
         .unwrap_or_default();
         icons().lock().unwrap().extend(found);
     }
     let cache = icons().lock().unwrap();
-    ids.into_iter()
-        .filter_map(|id| cache.get(&id).cloned().flatten().map(|png| (id, png)))
+    keys.into_iter()
+        .filter_map(|k| cache.get(&k).cloned().flatten().map(|png| (k, png)))
         .collect()
 }
 
-fn icon(id: &str) -> Result<String> {
-    let path = HSTRING::from(format!("shell:AppsFolder\\{id}"));
+/// An icon for a shell parsing name: a path, or shell:AppsFolder\<id>.
+fn icon(parsing: &str) -> Result<String> {
+    let path = HSTRING::from(parsing);
     let factory: IShellItemImageFactory = unsafe { SHCreateItemFromParsingName(&path, None)? };
     let size = SIZE { cx: ICON_PX, cy: ICON_PX };
     let bmp = unsafe { factory.GetImage(size, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)? };

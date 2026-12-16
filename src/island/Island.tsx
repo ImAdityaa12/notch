@@ -1,7 +1,8 @@
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
-import type { PointerEvent as ReactPointerEvent } from "react";
+import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { commands, inApp } from "../lib/bridge";
+import { cn } from "../lib/format";
 import { DownloadBubble, DownloadCompact } from "../modules/Downloads";
 import { MediaBubble, MediaCompact } from "../modules/NowPlaying";
 import { TimerCompact, TimerRing } from "../modules/Timer";
@@ -23,6 +24,7 @@ import {
   type ViewKind,
 } from "../store/island";
 import { Expanded } from "./Expanded";
+import { GlassFill, useGlass, VEIL_OPEN, VEIL_PILL } from "./Glass";
 import { Idle, useBreath, type Tone } from "./Idle";
 import { bubble, morph, swap } from "./motion";
 
@@ -31,7 +33,7 @@ const WIN_W = 480;
 const TOP = 8;
 const GAP = 8;
 const BUBBLE = 36;
-const EXPANDED_W = 440;
+const EXPANDED_W = 456;
 
 /** PLAN.md section 3. Expanded height follows its content. */
 const SIZE: Record<Exclude<ViewKind, "expanded">, { w: number; h: number; r: number }> = {
@@ -111,6 +113,11 @@ export function Island() {
     else if (!tabs.includes(s.tab)) s.set({ tab: tabs[0] });
   }, [state.open]);
 
+  // Glass surfaces show the wallpaper under them; keep it lined up while
+  // they morph.
+  const glass = state.settings.theme === "glass";
+  const { ctx: glassCtx, align, Provider: GlassProvider } = useGlass(glass);
+
   // Tell Rust where the pill is, so only that area takes the mouse.
   const total = size.w + (view.bubble ? GAP + BUBBLE : 0);
   useEffect(() => {
@@ -157,74 +164,90 @@ export function Island() {
   };
 
   return (
-    <div className="flex h-full w-full justify-center" style={{ paddingTop: TOP }}>
-      <LayoutGroup>
-        <div className="flex items-start" style={{ gap: GAP }}>
-          <motion.div
-            className="relative"
-            initial={false}
-            animate={{ width: size.w, height: size.h, borderRadius: size.r }}
-            transition={morph}
-            onPointerDown={onPointerDown}
-            onPointerMove={onPointerMove}
-            onPointerUp={onPointerUp}
-            onPointerCancel={onPointerUp}
-            onClick={() => {
-              if (dragged.current) {
-                dragged.current = false;
-                return;
-              }
-              if (!state.open) useIsland.getState().set({ open: true });
-            }}
-            style={{ cursor: state.moving ? "grabbing" : undefined }}
-          >
-            <div
-              ref={bg}
-              className="absolute inset-0 rounded-[inherit] bg-island shadow-[inset_0_0_0_1px_var(--color-hairline)]"
-            />
-            <div className="absolute inset-0 overflow-hidden rounded-[inherit]">
-              <AnimatePresence mode="popLayout" initial={false}>
-                <motion.div
-                  key={view.kind}
-                  className="absolute inset-0 flex items-start justify-center"
-                  variants={swap}
-                  initial="out"
-                  animate="in"
-                  exit="out"
-                >
-                  <div
-                    className="shrink-0"
-                    style={{
-                      width: size.w,
-                      height: view.kind === "expanded" ? "auto" : size.h,
-                    }}
+    <GlassProvider value={glassCtx}>
+      <div
+        className={cn("flex h-full w-full justify-center", glass && "glass")}
+        style={
+          {
+            paddingTop: TOP,
+            "--glass-veil": view.kind === "expanded" ? VEIL_OPEN : VEIL_PILL,
+          } as CSSProperties
+        }
+      >
+        <LayoutGroup>
+          <div className="flex items-start" style={{ gap: GAP }}>
+            <motion.div
+              className="relative"
+              initial={false}
+              animate={{ width: size.w, height: size.h, borderRadius: size.r }}
+              transition={morph}
+              onUpdate={glass ? align : undefined}
+              onPointerDown={onPointerDown}
+              onPointerMove={onPointerMove}
+              onPointerUp={onPointerUp}
+              onPointerCancel={onPointerUp}
+              onClick={() => {
+                if (dragged.current) {
+                  dragged.current = false;
+                  return;
+                }
+                if (!state.open) useIsland.getState().set({ open: true });
+              }}
+              style={{ cursor: state.moving ? "grabbing" : undefined }}
+            >
+              <div ref={bg} className="absolute inset-0 overflow-hidden rounded-[inherit]">
+                <GlassFill on={glass} />
+              </div>
+              <div className="absolute inset-0 overflow-hidden rounded-[inherit]">
+                <AnimatePresence mode="popLayout" initial={false}>
+                  <motion.div
+                    key={view.kind}
+                    className="absolute inset-0 flex items-start justify-center"
+                    variants={swap}
+                    initial="out"
+                    animate="in"
+                    exit="out"
                   >
-                    <Content kind={view.kind} tone={tone} still={still} onHeight={onHeight} />
+                    <div
+                      className="shrink-0"
+                      style={{
+                        width: size.w,
+                        height: view.kind === "expanded" ? "auto" : size.h,
+                      }}
+                    >
+                      <Content kind={view.kind} tone={tone} still={still} onHeight={onHeight} />
+                    </div>
+                  </motion.div>
+                </AnimatePresence>
+              </div>
+            </motion.div>
+
+            <AnimatePresence>
+              {view.bubble && (
+                <motion.div
+                  key="bubble"
+                  className="relative grid place-items-center rounded-full"
+                  style={{ width: BUBBLE, height: BUBBLE }}
+                  onUpdate={glass ? align : undefined}
+                  variants={bubble}
+                  initial="hidden"
+                  animate="shown"
+                  exit="hidden"
+                  transition={morph}
+                >
+                  <div className="absolute inset-0 overflow-hidden rounded-[inherit]">
+                    <GlassFill on={glass} />
+                  </div>
+                  <div className="relative">
+                    <Bubble kind={view.bubble} />
                   </div>
                 </motion.div>
-              </AnimatePresence>
-            </div>
-          </motion.div>
-
-          <AnimatePresence>
-            {view.bubble && (
-              <motion.div
-                key="bubble"
-                className="grid place-items-center rounded-full bg-island shadow-[inset_0_0_0_1px_var(--color-hairline)]"
-                style={{ width: BUBBLE, height: BUBBLE }}
-                variants={bubble}
-                initial="hidden"
-                animate="shown"
-                exit="hidden"
-                transition={morph}
-              >
-                <Bubble kind={view.bubble} />
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
-      </LayoutGroup>
-    </div>
+              )}
+            </AnimatePresence>
+          </div>
+        </LayoutGroup>
+      </div>
+    </GlassProvider>
   );
 }
 

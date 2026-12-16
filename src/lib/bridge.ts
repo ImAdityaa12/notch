@@ -13,6 +13,9 @@ import {
   type Privacy,
   type Settings,
   type ShelfItem,
+  type ScreenFrame,
+  type Stats,
+  type Wallpaper,
   type Volume,
 } from "../store/island";
 
@@ -93,17 +96,39 @@ const iconRequests = new Set<string>();
 
 /** Fetch icons for these app ids once; they land in the store. */
 export function loadAppIcons(ids: string[]) {
+  loadIcons("app_icons", "ids", ids);
+}
+
+/** Icons of executables, by full path (top apps in Stats). */
+export function loadExeIcons(paths: string[]) {
+  loadIcons("exe_icons", "paths", paths);
+}
+
+function loadIcons(cmd: string, arg: string, keys: string[]) {
   if (!inApp) return;
   const have = useIsland.getState().appIcons;
-  const want = ids.filter((id) => !have[id] && !iconRequests.has(id));
+  const want = keys.filter((k) => !have[k] && !iconRequests.has(k));
   if (want.length === 0) return;
-  want.forEach((id) => iconRequests.add(id));
-  invoke<Record<string, string>>("app_icons", { ids: want })
+  want.forEach((k) => iconRequests.add(k));
+  invoke<Record<string, string>>(cmd, { [arg]: want })
     .then((found) => {
       const s = useIsland.getState();
       s.set({ appIcons: { ...s.appIcons, ...found } });
     })
     .catch(() => want.forEach((id) => iconRequests.delete(id)));
+}
+
+/* ---------- Stats: collected only while someone watches ---------- */
+
+let statsWatchers = 0;
+
+/** Turn the Rust stats collector on while the returned function is not
+ *  called. */
+export function watchStats() {
+  if (statsWatchers++ === 0) call("set_stats", { on: true });
+  return () => {
+    if (--statsWatchers === 0) call("set_stats", { on: false });
+  };
 }
 
 /* ---------- Peak level: too frequent for the store ---------- */
@@ -194,6 +219,9 @@ const handlers: Handlers = {
     } else s.set({ notifications: list });
   },
   "apps://list": (p) => store().set({ apps: p as AppEntry[] }),
+  "stats://snapshot": (p) => store().set({ stats: p as Stats }),
+  "glass://wallpaper": (p) => store().set({ wallpaper: p as Wallpaper }),
+  "glass://frame": (p) => store().set({ screenFrame: p as ScreenFrame }),
   "system://fullscreen": (p) => store().set({ fullscreen: p as boolean }),
   "system://away": (p) => store().set({ away: p as boolean }),
 };

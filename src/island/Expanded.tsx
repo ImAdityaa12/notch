@@ -1,4 +1,4 @@
-import { ChevronLeft, Settings } from "lucide-react";
+import { ChevronLeft, Palette, Settings } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useLayoutEffect, useRef, useState, type ComponentType } from "react";
 import { timeOfDay } from "../lib/format";
@@ -6,11 +6,13 @@ import { useNow } from "../lib/hooks";
 import { ClipboardPanel } from "../modules/Clipboard";
 import { HomePanel } from "../modules/Home";
 import { NotificationsPanel } from "../modules/Notifications";
+import { StatsPanel } from "../modules/Stats";
 import { SettingsPanel } from "../modules/Settings";
 import { ShelfPanel } from "../modules/Shelf";
 import { SystemPanel } from "../modules/System";
 import { TimerPanel } from "../modules/Timer";
-import { availableTabs, useIsland, type Tab } from "../store/island";
+import { commands } from "../lib/bridge";
+import { availableTabs, THEMES, useIsland, type Tab } from "../store/island";
 import { slide } from "./motion";
 import { TabRow } from "./Tabs";
 import { IconButton, icon } from "./ui";
@@ -18,6 +20,7 @@ import { IconButton, icon } from "./ui";
 const PANELS: Record<Tab, ComponentType> = {
   home: HomePanel,
   notifications: NotificationsPanel,
+  stats: StatsPanel,
   timer: TimerPanel,
   shelf: ShelfPanel,
   clipboard: ClipboardPanel,
@@ -80,6 +83,7 @@ export function Expanded({ onHeight }: { onHeight: (h: number) => void }) {
           <span className="pr-1 font-mono text-12 text-fg-muted tabular">
             {timeOfDay(new Date(now))}
           </span>
+          {panel !== "settings" && <ThemeButton />}
           {panel !== "settings" && (
             <IconButton label="Settings" className="size-7" onClick={toggleSettings}>
               <Settings {...icon} />
@@ -102,5 +106,21 @@ export function Expanded({ onHeight }: { onHeight: (h: number) => void }) {
         </AnimatePresence>
       </div>
     </div>
+  );
+}
+
+/** One click to the next theme, for switching with the mood. */
+function ThemeButton() {
+  const theme = useIsland((s) => s.settings.theme);
+  const i = THEMES.findIndex((t) => t.id === theme);
+  const next = THEMES[(i + 1) % THEMES.length];
+  return (
+    <IconButton
+      label={`Theme: ${THEMES[i]?.label ?? theme}. Switch to ${next.label}`}
+      className="size-7"
+      onClick={() => commands.setSettings({ theme: next.id })}
+    >
+      <Palette {...icon} />
+    </IconButton>
   );
 }

@@ -9,6 +9,7 @@ export const VIEWS = [
   "expanded",
   "home-empty",
   "notifications",
+  "stats",
   "system",
   "timer-panel",
   "timer",
@@ -104,6 +105,30 @@ export function seedDemo() {
       break;
     case "home-empty":
       s.set({ open: true, tab: "home", media: null });
+      break;
+    case "stats":
+      s.set({
+        open: true,
+        tab: "stats",
+        media: paused,
+        stats: {
+          cpu: 24, cpuMhz: 3826, cpuTemp: 64, cores: 12,
+          ramUsed: 14.2 * 1024 ** 3, ramTotal: 15.2 * 1024 ** 3,
+          gpus: [
+            { name: "RTX 3050 Laptop GPU", usage: 9, temp: 46, memUsed: 1.1 * 1024 ** 3, memTotal: 3.9 * 1024 ** 3 },
+            { name: "Radeon 660M", usage: 18, temp: 51, memUsed: 0.45 * 1024 ** 3, memTotal: 0.47 * 1024 ** 3 },
+          ],
+          diskActive: 5, disks: [{ name: "C:", used: 403 * 1024 ** 3, total: 476 * 1024 ** 3 }],
+          netDown: 107_000, netUp: 4_000,
+          top: [
+            { name: "Google Chrome", path: null, count: 18, cpu: 5, ram: 1.04 * 1024 ** 3, gpu: 6.7 },
+            { name: "Microsoft Edge WebView2", path: null, count: 27, cpu: 2.5, ram: 220 * 1024 ** 2, gpu: 9.1 },
+            { name: "Desktop Window Manager", path: null, count: 1, cpu: 1.6, ram: 59 * 1024 ** 2, gpu: 7.9 },
+            { name: "Memory Compression", path: null, count: 1, cpu: 1.6, ram: 423 * 1024 ** 2, gpu: 0 },
+            { name: "Cursor", path: null, count: 16, cpu: 0.4, ram: 1.01 * 1024 ** 3, gpu: 0 },
+          ],
+        },
+      });
       break;
     case "notifications":
       s.set({ open: true, tab: "notifications", media: paused });

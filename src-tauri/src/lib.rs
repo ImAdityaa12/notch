@@ -1,5 +1,6 @@
 mod apps;
 mod bus;
+mod glass;
 mod island;
 mod settings;
 mod shelf;
@@ -42,6 +43,8 @@ pub fn run() {
             sources::notifications::notification_dismiss,
             sources::notifications::notifications_clear,
             apps::app_icons,
+            apps::exe_icons,
+            sources::stats::set_stats,
             apps::app_launch,
             apps::apps_refresh,
         ])
@@ -52,6 +55,7 @@ pub fn run() {
             apps::setup(app.handle());
             setup_tray(app)?;
             sources::start(app.handle());
+            glass::start(app.handle());
             Ok(())
         })
         .run(tauri::generate_context!())

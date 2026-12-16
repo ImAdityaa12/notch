@@ -1,11 +1,10 @@
-import { Music, Pause, Play, SkipBack, SkipForward } from "lucide-react";
+import { Music, Play } from "lucide-react";
 import { motion } from "motion/react";
-import { useEffect, useRef, type MouseEvent } from "react";
-import { IconButton } from "../island/ui";
+import { useEffect, useRef } from "react";
 import { commands, onPeak } from "../lib/bridge";
-import { clock, cn } from "../lib/format";
-import { useArtColor, useNow } from "../lib/hooks";
-import { useIsland, type Media } from "../store/island";
+import { useArtColor } from "../lib/hooks";
+import { useIsland } from "../store/island";
+import { Player } from "./player/Player";
 
 /** Album art. The same layoutId in compact and expanded views lets the art
  *  grow from the pill into the panel instead of fading. */
@@ -94,103 +93,12 @@ export function MediaBubble() {
 
 /* ---------- Expanded: the player card on the home panel ---------- */
 
-/** The player. Album art sets the mood: a blurred copy of it fills the card
- *  and its color carries into the progress bar and the level bars. */
+/** The player on the home panel: the dither player while something has a
+ *  media session, else a prompt to start something. */
 export function MediaCard() {
   const media = useIsland((s) => s.media);
-  const color = useArtColor(media?.art ?? null);
-  const now = useNow(250, !!media?.playing);
   if (!media?.hasSession) return <NothingPlaying />;
-
-  const position = media.playing
-    ? Math.min(media.durationMs, media.positionMs + Math.max(0, now - media.updatedAtMs))
-    : media.positionMs;
-
-  const toggle = () => {
-    // Show the change at once; the next media event confirms it.
-    const s = useIsland.getState();
-    if (s.media) s.set({ media: { ...s.media, playing: !s.media.playing } });
-    commands.media("toggle");
-  };
-
-  const tint = color ?? "rgb(238 240 245 / 0.6)";
-
-  return (
-    <div className="relative overflow-hidden rounded-[20px] bg-raised shadow-[inset_0_0_0_1px_var(--color-hairline)]">
-      {media.art && (
-        <img
-          src={media.art}
-          alt=""
-          aria-hidden
-          draggable={false}
-          className="pointer-events-none absolute inset-0 size-full scale-150 object-cover opacity-45 blur-2xl saturate-150"
-        />
-      )}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-0"
-        style={{
-          background: `radial-gradient(120% 90% at 0% 0%, ${color ?? "transparent"} 0%, transparent 55%), linear-gradient(180deg, rgb(0 0 0 / 0.15), rgb(0 0 0 / 0.6))`,
-          opacity: color ? 0.9 : 1,
-        }}
-      />
-      <div className="relative flex flex-col gap-3 p-4">
-        <div className="flex items-center gap-3">
-          <div
-            className="shrink-0 rounded-[12px]"
-            style={{ boxShadow: `0 10px 28px -10px ${tint}` }}
-          >
-            <Art src={media.art} size={64} radius={12} />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-16 font-medium text-fg">
-              {media.title || "Unknown title"}
-            </div>
-            <div className="truncate text-13 text-fg-2">{media.artist || media.album || "\u00a0"}</div>
-            <div className="mt-1 flex items-center gap-1.5 text-12 text-fg-muted">
-              {media.playing && <span className="size-1.5 rounded-full bg-live" />}
-              <span className="truncate">{media.app || "Media"}</span>
-            </div>
-          </div>
-          {media.playing && <Waveform color={tint} />}
-        </div>
-
-        {media.durationMs > 0 && <Scrubber media={media} position={position} color={color} />}
-
-        <div className="flex items-center justify-center gap-4">
-          <IconButton
-            label="Previous"
-            className="size-9 rounded-full"
-            disabled={!media.canPrev}
-            onClick={() => commands.media("prev")}
-          >
-            <SkipBack size={18} strokeWidth={1.5} fill="currentColor" />
-          </IconButton>
-          <button
-            type="button"
-            aria-label={media.playing ? "Pause" : "Play"}
-            title={media.playing ? "Pause" : "Play"}
-            onClick={toggle}
-            className="grid size-11 place-items-center rounded-full bg-fg text-island shadow-[0_6px_20px_-6px_rgb(255_255_255/0.35)] transition-[background-color,scale] duration-150 ease-out hover:bg-white active:scale-[0.95]"
-          >
-            {media.playing ? (
-              <Pause size={18} strokeWidth={1.5} fill="currentColor" />
-            ) : (
-              <Play size={18} strokeWidth={1.5} fill="currentColor" className="translate-x-px" />
-            )}
-          </button>
-          <IconButton
-            label="Next"
-            className="size-9 rounded-full"
-            disabled={!media.canNext}
-            onClick={() => commands.media("next")}
-          >
-            <SkipForward size={18} strokeWidth={1.5} fill="currentColor" />
-          </IconButton>
-        </div>
-      </div>
-    </div>
-  );
+  return <Player media={media} />;
 }
 
 /** Players worth offering when nothing is playing, in order of preference. */
@@ -218,48 +126,6 @@ function NothingPlaying() {
           {player.name}
         </button>
       )}
-    </div>
-  );
-}
-
-function Scrubber({
-  media,
-  position,
-  color,
-}: {
-  media: Media;
-  position: number;
-  color: string | null;
-}) {
-  const pct = media.durationMs ? Math.min(1, position / media.durationMs) : 0;
-
-  const seek = (e: MouseEvent<HTMLDivElement>) => {
-    if (!media.canSeek) return;
-    const r = e.currentTarget.getBoundingClientRect();
-    const ms = ((e.clientX - r.left) / r.width) * media.durationMs;
-    const s = useIsland.getState();
-    if (s.media) s.set({ media: { ...s.media, positionMs: ms, updatedAtMs: Date.now() } });
-    commands.seek(ms);
-  };
-
-  return (
-    <div className="flex items-center gap-3">
-      <span className="w-10 font-mono text-12 text-fg-muted tabular">{clock(position)}</span>
-      <div
-        data-no-drag
-        className={cn("group flex h-4 flex-1 items-center", !media.canSeek && "pointer-events-none")}
-        onClick={seek}
-      >
-        <div className="h-1 w-full overflow-hidden rounded-full bg-raised-3 transition-[scale] duration-150 ease-out group-hover:scale-y-150">
-          <div
-            className="h-full rounded-full"
-            style={{ width: `${pct * 100}%`, background: color ?? "var(--color-fg)" }}
-          />
-        </div>
-      </div>
-      <span className="w-10 text-right font-mono text-12 text-fg-muted tabular">
-        {clock(media.durationMs)}
-      </span>
     </div>
   );
 }
