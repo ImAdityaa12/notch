@@ -4,15 +4,15 @@
 use std::{thread, time::Duration};
 
 use serde::Serialize;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use windows::Win32::{
+    Foundation::{HWND, RECT},
+    Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST},
     System::{Power::GetSystemPowerStatus, Power::SYSTEM_POWER_STATUS, SystemInformation::GetTickCount},
     UI::{
         Input::KeyboardAndMouse::{GetKeyState, GetLastInputInfo, LASTINPUTINFO, VK_CAPITAL},
-        Shell::{
-            SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE,
-            QUNS_RUNNING_D3D_FULL_SCREEN,
-        },
+        Shell::{SHQueryUserNotificationState, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN},
+        WindowsAndMessaging::{GetClassNameW, GetForegroundWindow, GetWindowRect, IsZoomed},
     },
 };
 
@@ -67,7 +67,11 @@ pub fn start(app: &AppHandle) {
                     }
                 }
 
-                let f = fullscreen_app_running();
+                let island = app
+                    .get_webview_window(crate::island::LABEL)
+                    .and_then(|w| w.hwnd().ok())
+                    .map(|h| HWND(h.0 as _));
+                let f = fullscreen_app_running(island);
                 if fullscreen != Some(f) {
                     set_hidden(&app, Hide::Fullscreen, f);
                     publish(&app, "system://fullscreen", &f);
@@ -114,14 +118,44 @@ fn read_power() -> Option<Power> {
     })
 }
 
-fn fullscreen_app_running() -> bool {
-    match unsafe { SHQueryUserNotificationState() } {
-        Ok(state) => {
-            state == QUNS_BUSY
-                || state == QUNS_RUNNING_D3D_FULL_SCREEN
-                || state == QUNS_PRESENTATION_MODE
+/// A game, video or presentation fills the display the island is on.
+///
+/// Windows' own answer (`SHQueryUserNotificationState` returning QUNS_BUSY)
+/// also comes back for some plain maximized windows, so only its exclusive
+/// fullscreen and presentation states are taken from it; the rest is the
+/// foreground window covering the island's whole display (taskbar area too),
+/// without being merely maximized.
+fn fullscreen_app_running(island: Option<HWND>) -> bool {
+    if let Ok(s) = unsafe { SHQueryUserNotificationState() } {
+        if s == QUNS_RUNNING_D3D_FULL_SCREEN || s == QUNS_PRESENTATION_MODE {
+            return true;
         }
-        Err(_) => false,
+    }
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.is_invalid() || Some(fg) == island || IsZoomed(fg).as_bool() {
+            return false;
+        }
+        let mut class = [0u16; 64];
+        let n = GetClassNameW(fg, &mut class) as usize;
+        let class = String::from_utf16_lossy(&class[..n]);
+        // The desktop and the taskbar are not apps.
+        if matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+            return false;
+        }
+        let monitor = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+        if let Some(island) = island {
+            if MonitorFromWindow(island, MONITOR_DEFAULTTONEAREST) != monitor {
+                return false;
+            }
+        }
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let mut r = RECT::default();
+        if !GetMonitorInfoW(monitor, &mut info).as_bool() || GetWindowRect(fg, &mut r).is_err() {
+            return false;
+        }
+        let m = info.rcMonitor;
+        r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
     }
 }
 

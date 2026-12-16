@@ -1,3 +1,4 @@
+mod apps;
 mod bus;
 mod island;
 mod settings;
@@ -21,6 +22,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             bus::snapshot,
             island::set_hit_rect,
+            island::island_drag,
             settings::set_settings,
             shelf::shelf_add,
             shelf::shelf_remove,
@@ -37,11 +39,17 @@ pub fn run() {
             sources::clipboard::clipboard_copy,
             sources::clipboard::clipboard_remove,
             sources::clipboard::clipboard_clear,
+            sources::notifications::notification_dismiss,
+            sources::notifications::notifications_clear,
+            apps::app_icons,
+            apps::app_launch,
+            apps::apps_refresh,
         ])
         .setup(|app| {
             settings::setup(app.handle());
             island::setup(app)?;
             shelf::setup(app.handle());
+            apps::setup(app.handle());
             setup_tray(app)?;
             sources::start(app.handle());
             Ok(())
@@ -53,8 +61,9 @@ pub fn run() {
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
     let pause = MenuItem::with_id(app, "pause", "Pause", true, None::<&str>)?;
+    let reset = MenuItem::with_id(app, "reset-position", "Move to top center", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Notch", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&settings, &pause, &quit])?;
+    let menu = Menu::with_items(app, &[&settings, &pause, &reset, &quit])?;
     let pause_item = pause.clone();
     let mut tray = TrayIconBuilder::with_id("main")
         .tooltip("Notch")
@@ -71,6 +80,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
                 island::set_hidden(app, island::Hide::Paused, paused);
                 let _ = pause_item.set_text(if paused { "Resume" } else { "Pause" });
             }
+            "reset-position" => island::reset_position(app),
             "quit" => app.exit(0),
             _ => {}
         });

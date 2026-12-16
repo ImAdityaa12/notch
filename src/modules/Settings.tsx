@@ -39,6 +39,15 @@ export function SettingsPanel() {
           </Chip>
         </div>
       </Row>
+      <Row label="Position">
+        {settings.position ? (
+          <Chip selected={false} onClick={() => commands.setSettings({ position: null })}>
+            Move to top center
+          </Chip>
+        ) : (
+          <span className="text-12 text-fg-muted">Drag the island to move it</span>
+        )}
+      </Row>
       <Row label="Idle animation">
         <Toggle
           label="Idle animation"

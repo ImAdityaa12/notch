@@ -27,6 +27,7 @@ strip = true
 
 [target.'cfg(windows)'.dependencies]
 drag = "2"
+png = "0.18"
 windows-collections = "0.3"
 
 [target.'cfg(windows)'.dependencies.windows]

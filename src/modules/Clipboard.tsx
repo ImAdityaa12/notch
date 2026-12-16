@@ -36,6 +36,7 @@ export function ClipboardPanel() {
     <div className="flex flex-col gap-2">
       <div
         className="-mx-1 flex max-h-[164px] flex-col overflow-y-auto px-1 [scrollbar-width:none]"
+        data-no-drag
         onMouseLeave={() => setHovered(null)}
       >
         {clips.map((clip) => (

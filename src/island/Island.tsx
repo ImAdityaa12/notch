@@ -1,4 +1,5 @@
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
+import type { PointerEvent as ReactPointerEvent } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { commands, inApp } from "../lib/bridge";
 import { DownloadBubble, DownloadCompact } from "../modules/Downloads";
@@ -30,7 +31,7 @@ const WIN_W = 480;
 const TOP = 8;
 const GAP = 8;
 const BUBBLE = 36;
-const EXPANDED_W = 400;
+const EXPANDED_W = 440;
 
 /** PLAN.md section 3. Expanded height follows its content. */
 const SIZE: Record<Exclude<ViewKind, "expanded">, { w: number; h: number; r: number }> = {
@@ -53,6 +54,10 @@ const OPEN_DELAY = 150;
 const CLOSE_DELAY = 250;
 /** Opened from the tray: close again if the cursor never comes to it. */
 const UNATTENDED_CLOSE = 8000;
+/** Press and move this far (px) to start moving the island. */
+const DRAG_START = 5;
+/** Controls keep their own press behavior; everything else moves the island. */
+const NO_DRAG = "button, a, input, textarea, select, [role=button], [role=slider], [role=tab], [data-no-drag]";
 
 export function Island() {
   const state = useIsland();
@@ -76,6 +81,7 @@ export function Island() {
       () => {
         const s = useIsland.getState();
         if (!state.hover && s.dragOver) return;
+        if (state.hover && s.moving) return;
         s.set({ open: state.hover });
       },
       state.hover ? OPEN_DELAY : CLOSE_DELAY,
@@ -91,7 +97,7 @@ export function Island() {
     return () => clearTimeout(id);
   }, [state.open, state.hover, state.dragOver]);
 
-  // Pick the tab when opening: what is playing first, else the last tab.
+  // Pick the tab when opening: home while something plays, else the last tab.
   // Closing returns from settings to the tabs.
   useEffect(() => {
     const s = useIsland.getState();
@@ -101,7 +107,7 @@ export function Island() {
     }
     if (s.panel === "settings" || s.dragOver) return;
     const tabs = availableTabs(s);
-    if (s.media?.playing && tabs.includes("media")) s.set({ tab: "media" });
+    if (s.media?.playing) s.set({ tab: "home" });
     else if (!tabs.includes(s.tab)) s.set({ tab: tabs[0] });
   }, [state.open]);
 
@@ -130,6 +136,26 @@ export function Island() {
   const bg = useRef<HTMLDivElement>(null);
   useBreath(bg, view.kind === "idle" && !still, live);
 
+  // Press on the island (not on a control) and move to drag it somewhere
+  // else. A press that does not move stays a click.
+  const press = useRef<{ x: number; y: number } | null>(null);
+  const dragged = useRef(false);
+  const onPointerDown = (e: ReactPointerEvent) => {
+    if (e.button !== 0 || (e.target as Element).closest(NO_DRAG)) return;
+    press.current = { x: e.screenX, y: e.screenY };
+    dragged.current = false;
+  };
+  const onPointerMove = (e: ReactPointerEvent) => {
+    const p = press.current;
+    if (!p || Math.hypot(e.screenX - p.x, e.screenY - p.y) < DRAG_START) return;
+    press.current = null;
+    dragged.current = true;
+    commands.dragIsland();
+  };
+  const onPointerUp = () => {
+    press.current = null;
+  };
+
   return (
     <div className="flex h-full w-full justify-center" style={{ paddingTop: TOP }}>
       <LayoutGroup>
@@ -139,7 +165,18 @@ export function Island() {
             initial={false}
             animate={{ width: size.w, height: size.h, borderRadius: size.r }}
             transition={morph}
-            onClick={() => !state.open && useIsland.getState().set({ open: true })}
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={onPointerUp}
+            onPointerCancel={onPointerUp}
+            onClick={() => {
+              if (dragged.current) {
+                dragged.current = false;
+                return;
+              }
+              if (!state.open) useIsland.getState().set({ open: true });
+            }}
+            style={{ cursor: state.moving ? "grabbing" : undefined }}
           >
             <div
               ref={bg}

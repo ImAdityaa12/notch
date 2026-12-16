@@ -5,12 +5,17 @@
 //! then publishes `notifications://access` as "unavailable" and stops, and
 //! the settings view says why.
 
-use std::{collections::HashSet, thread, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    thread,
+    time::Duration,
+};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 use windows::{
     core::{Result, HSTRING},
+    Foundation::Size,
     UI::Notifications::{
         KnownNotificationBindings, Management::UserNotificationListener,
         Management::UserNotificationListenerAccessStatus as Access, NotificationKinds,
@@ -19,15 +24,20 @@ use windows::{
     Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED},
 };
 
-use crate::{bus::publish, settings};
+use crate::{bus::publish, settings, sources::media::read_art};
 
-#[derive(Serialize, Clone)]
+/// How many notifications the panel lists, newest first.
+const KEEP: usize = 40;
+
+#[derive(Serialize, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct Notice {
     id: u32,
     app: String,
     title: String,
     body: String,
+    at_ms: f64,
+    icon: Option<String>,
 }
 
 pub fn start(app: &AppHandle) {
@@ -64,30 +74,71 @@ fn run(app: &AppHandle) -> Result<()> {
     let listener = UserNotificationListener::Current()?;
     let generic = KnownNotificationBindings::ToastGeneric()?;
     let mut seen: Option<HashSet<u32>> = None;
+    let mut known: HashMap<u32, Notice> = HashMap::new();
+    let mut logos: HashMap<String, Option<String>> = HashMap::new();
+    let mut last: Option<Vec<Notice>> = None;
     loop {
         if settings::enabled(app, |m| m.notifications) {
             let list = listener.GetNotificationsAsync(NotificationKinds::Toast)?.join()?;
             let mut ids = HashSet::new();
+            let mut current = Vec::new();
             for n in list {
                 let Ok(id) = n.Id() else { continue };
                 ids.insert(id);
+                let notice = match known.get(&id) {
+                    Some(k) => k.clone(),
+                    None => match read(&n, id, &generic, &mut logos) {
+                        Some(k) => {
+                            known.insert(id, k.clone());
+                            k
+                        }
+                        None => continue,
+                    },
+                };
                 // The first pass only learns what is already there.
                 if seen.as_ref().is_some_and(|s| !s.contains(&id)) {
-                    if let Some(notice) = read(&n, id, &generic) {
-                        let _ = app.emit("notifications://new", notice);
-                    }
+                    let _ = app.emit("notifications://new", notice.clone());
                 }
+                current.push(notice);
+            }
+            known.retain(|id, _| ids.contains(id));
+            current.sort_by(|a, b| b.at_ms.total_cmp(&a.at_ms));
+            current.truncate(KEEP);
+            if last.as_ref() != Some(&current) {
+                publish(app, "notifications://list", &current);
+                last = Some(current);
             }
             seen = Some(ids);
         } else {
+            if last.as_ref().is_some_and(|l| !l.is_empty()) {
+                publish(app, "notifications://list", &Vec::<Notice>::new());
+            }
+            last = None;
             seen = None;
         }
         thread::sleep(Duration::from_millis(1500));
     }
 }
 
-fn read(n: &UserNotification, id: u32, generic: &HSTRING) -> Option<Notice> {
-    let app = n.AppInfo().ok()?.DisplayInfo().ok()?.DisplayName().ok()?.to_string();
+fn read(
+    n: &UserNotification,
+    id: u32,
+    generic: &HSTRING,
+    logos: &mut HashMap<String, Option<String>>,
+) -> Option<Notice> {
+    let info = n.AppInfo().ok()?;
+    let display = info.DisplayInfo().ok()?;
+    let app = display.DisplayName().ok()?.to_string();
+    let key = info.AppUserModelId().map(|s| s.to_string()).unwrap_or_else(|_| app.clone());
+    let icon = logos
+        .entry(key)
+        .or_insert_with(|| {
+            display
+                .GetLogo(Size { Width: 64.0, Height: 64.0 })
+                .ok()
+                .and_then(|r| read_art(&r.into()).ok())
+        })
+        .clone();
     let binding = n.Notification().ok()?.Visual().ok()?.GetBinding(generic).ok()?;
     let texts: Vec<String> = binding
         .GetTextElements()
@@ -97,5 +148,25 @@ fn read(n: &UserNotification, id: u32, generic: &HSTRING) -> Option<Notice> {
         .collect();
     let title = texts.first().cloned().unwrap_or_default();
     let body = texts.get(1..).map(|r| r.join(" ")).unwrap_or_default();
-    Some(Notice { id, app, title, body })
+    // DateTime ticks are 100 ns since 1601; the UI wants Unix milliseconds.
+    let at_ms = n
+        .CreationTime()
+        .map(|t| (t.UniversalTime - 116_444_736_000_000_000) as f64 / 10_000.0)
+        .unwrap_or(0.0);
+    Some(Notice { id, app, title, body, at_ms, icon })
+}
+
+/// Remove one notification from the Windows notification center too.
+#[tauri::command(async)]
+pub fn notification_dismiss(id: u32) -> std::result::Result<(), String> {
+    UserNotificationListener::Current()
+        .and_then(|l| l.RemoveNotification(id))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn notifications_clear() -> std::result::Result<(), String> {
+    UserNotificationListener::Current()
+        .and_then(|l| l.ClearNotifications())
+        .map_err(|e| e.to_string())
 }

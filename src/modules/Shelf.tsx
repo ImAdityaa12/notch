@@ -50,6 +50,7 @@ export function ShelfPanel() {
         <div className="relative">
           <div
             className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1 [scrollbar-width:none]"
+            data-no-drag
             onWheel={(e) => (e.currentTarget.scrollLeft += e.deltaY)}
           >
             {items.map((item) => (

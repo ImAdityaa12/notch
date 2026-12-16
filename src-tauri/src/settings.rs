@@ -48,6 +48,24 @@ pub struct Settings {
     #[serde(skip_deserializing)]
     pub autostart: bool,
     pub modules: Modules,
+    /// App ids (shell:AppsFolder parsing names) on the home panel, in order.
+    /// None until the user picks, so the UI can choose sensible defaults.
+    pub pinned_apps: Option<Vec<String>>,
+    /// Where the user dragged the island. None: top center of the primary
+    /// display.
+    pub position: Option<Position>,
+}
+
+/// The island's place on a display, kept relative to that display so it
+/// survives resolution and scale changes.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Position {
+    /// The display's name, as Windows reports it (\\.\DISPLAY1).
+    pub monitor: String,
+    /// The pill's center, as a fraction of the display's width.
+    pub x: f64,
+    /// Distance from the display's top edge, in logical pixels.
+    pub y: f64,
 }
 
 impl Default for Settings {
@@ -57,6 +75,8 @@ impl Default for Settings {
             idle_animation: true,
             autostart: false,
             modules: Modules::default(),
+            pinned_apps: None,
+            position: None,
         }
     }
 }
@@ -102,21 +122,39 @@ pub fn set_settings(app: AppHandle, state: State<SettingsState>, patch: Value) -
         autostart::set(next.autostart).map_err(|e| e.to_string())?;
         next.autostart = autostart::enabled();
     }
-    if let Some(p) = path(&app) {
-        if let Some(dir) = p.parent() {
-            let _ = fs::create_dir_all(dir);
-        }
-        let _ = fs::write(p, serde_json::to_string_pretty(&next).unwrap_or_default());
-    }
-    if let Ok(mut s) = state.0.write() {
-        *s = next.clone();
-    }
+    store(&app, &state, &next);
     // Turning clipboard history off also forgets what it had recorded.
     if current.modules.clipboard && !next.modules.clipboard {
         crate::sources::clipboard::clear();
     }
-    publish(&app, "settings://state", &next);
+    if current.position != next.position {
+        crate::island::reposition(&app);
+    }
     Ok(())
+}
+
+/// Save, keep and publish a full settings value.
+fn store(app: &AppHandle, state: &SettingsState, next: &Settings) {
+    if let Some(p) = path(app) {
+        if let Some(dir) = p.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        let _ = fs::write(p, serde_json::to_string_pretty(next).unwrap_or_default());
+    }
+    if let Ok(mut s) = state.0.write() {
+        *s = next.clone();
+    }
+    publish(app, "settings://state", next);
+}
+
+/// Remember where the island was dropped, or forget it (None).
+pub fn set_position(app: &AppHandle, position: Option<Position>) {
+    let mut next = get(app);
+    if next.position == position {
+        return;
+    }
+    next.position = position;
+    store(app, &app.state::<SettingsState>(), &next);
 }
 
 fn merge(base: &mut Value, patch: Value) {

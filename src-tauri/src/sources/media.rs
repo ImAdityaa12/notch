@@ -267,7 +267,7 @@ fn read(s: &Session, cache: &mut ArtCache) -> Result<MediaState> {
     })
 }
 
-fn read_art(r: &IRandomAccessStreamReference) -> Result<String> {
+pub(crate) fn read_art(r: &IRandomAccessStreamReference) -> Result<String> {
     let stream = r.OpenReadAsync()?.join()?;
     let size = stream.Size()? as u32;
     if size == 0 || size > 8 * 1024 * 1024 {
