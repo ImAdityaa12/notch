@@ -16,12 +16,6 @@ import { useIsland, type ScreenFrame, type Wallpaper } from "../store/island";
 
 /** Texture scale against the monitor: smaller is softer and cheaper. */
 const SCALE = 0.25;
-/** How much of the blurred wallpaper covers the screen behind; the rest
- *  lets the real windows show faintly through. Windows shows even a small
- *  gap far more strongly than its share, and text behind text is hard to
- *  read, so the open panel is solid; only the small pill shows a little. */
-export const VEIL_OPEN = 1;
-export const VEIL_PILL = 0.9;
 /** In texture pixels; on screen this is four times wider. */
 const BLUR = 9;
 
@@ -180,8 +174,6 @@ export function GlassFill({ on }: { on: boolean }) {
                 backgroundImage: `url(${tex.url})`,
                 backgroundSize: `${frame.w}px ${frame.h}px`,
                 backgroundRepeat: "no-repeat",
-                opacity: "var(--glass-veil)",
-                transition: "opacity 0.3s ease",
               }
             : undefined
         }

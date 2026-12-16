@@ -1,5 +1,5 @@
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
-import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
+import type { PointerEvent as ReactPointerEvent } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { commands, inApp } from "../lib/bridge";
 import { cn } from "../lib/format";
@@ -24,8 +24,9 @@ import {
   type ViewKind,
 } from "../store/island";
 import { Expanded } from "./Expanded";
-import { GlassFill, useGlass, VEIL_OPEN, VEIL_PILL } from "./Glass";
-import { Idle, useBreath, type Tone } from "./Idle";
+import { GlassFill, useGlass } from "./Glass";
+import { IDLE_MEDIA_W, Idle, useBreath, type Tone } from "./Idle";
+import { useIdleMedia } from "../lib/idleMedia";
 import { bubble, morph, swap } from "./motion";
 
 /** Must match the window width in tauri.conf.json. */
@@ -37,8 +38,8 @@ const EXPANDED_W = 456;
 
 /** PLAN.md section 3. Expanded height follows its content. */
 const SIZE: Record<Exclude<ViewKind, "expanded">, { w: number; h: number; r: number }> = {
-  idle: { w: 96, h: 32, r: 16 },
-  media: { w: 288, h: 36, r: 18 },
+  idle: { w: 120, h: 32, r: 16 },
+  media: { w: 160, h: 32, r: 16 },
   timer: { w: 200, h: 36, r: 18 },
   download: { w: 240, h: 36, r: 18 },
   volume: { w: 240, h: 36, r: 18 },
@@ -61,14 +62,48 @@ const DRAG_START = 5;
 /** Controls keep their own press behavior; everything else moves the island. */
 const NO_DRAG = "button, a, input, textarea, select, [role=button], [role=slider], [role=tab], [data-no-drag]";
 
+// The window is transparent, and WebView2 sometimes leaves old pixels on
+// screen where a shrinking panel used to be (thin streaks beside the pill).
+// Giving the pill its own layer for two frames makes the compositor redraw
+// the area it covered, which clears them without a visible flicker. It runs
+// all through the shape change (at most one in flight, so about every third
+// frame) and once more when the spring settles, so no streak lasts long
+// enough to see.
+function repaint(el: HTMLElement | null) {
+  if (!el) return;
+  if (el.dataset.repaint) {
+    el.dataset.again = "1"; // run once more after this one
+    return;
+  }
+  el.dataset.repaint = "1";
+  requestAnimationFrame(() => {
+    el.style.willChange = "transform";
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        el.style.willChange = "";
+        delete el.dataset.repaint;
+        if (el.dataset.again) {
+          delete el.dataset.again;
+          repaint(el);
+        }
+      }),
+    );
+  });
+}
+
 export function Island() {
   const state = useIsland();
   const view = pickView(state);
   const [expandedH, setExpandedH] = useState(176);
   const onHeight = useCallback((h: number) => setExpandedH(Math.ceil(h)), []);
 
+  const idleMedia = useIdleMedia();
   const size =
-    view.kind === "expanded" ? { w: EXPANDED_W, h: expandedH, r: 28 } : SIZE[view.kind];
+    view.kind === "expanded"
+      ? { w: EXPANDED_W, h: expandedH, r: 28 }
+      : view.kind === "idle" && idleMedia
+        ? { ...SIZE.idle, w: IDLE_MEDIA_W }
+        : SIZE[view.kind];
 
   // Hover intent, from the Rust cursor watch. Only reacts to changes, so it
   // does not close the island on first render. In click mode hovering does
@@ -141,6 +176,8 @@ export function Island() {
   // Still means no idle motion: turned off, battery saver or time away.
   const still = !state.settings.idleAnimation || state.away || !!p?.saver;
   const bg = useRef<HTMLDivElement>(null);
+  const pill = useRef<HTMLDivElement>(null);
+  const clean = () => repaint(pill.current);
   useBreath(bg, view.kind === "idle" && !still, live);
 
   // Press on the island (not on a control) and move to drag it somewhere
@@ -167,21 +204,21 @@ export function Island() {
     <GlassProvider value={glassCtx}>
       <div
         className={cn("flex h-full w-full justify-center", glass && "glass")}
-        style={
-          {
-            paddingTop: TOP,
-            "--glass-veil": view.kind === "expanded" ? VEIL_OPEN : VEIL_PILL,
-          } as CSSProperties
-        }
+        style={{ paddingTop: TOP }}
       >
         <LayoutGroup>
           <div className="flex items-start" style={{ gap: GAP }}>
             <motion.div
+              ref={pill}
               className="relative"
               initial={false}
               animate={{ width: size.w, height: size.h, borderRadius: size.r }}
               transition={morph}
-              onUpdate={glass ? align : undefined}
+              onUpdate={() => {
+                if (glass) align();
+                clean();
+              }}
+              onAnimationComplete={clean}
               onPointerDown={onPointerDown}
               onPointerMove={onPointerMove}
               onPointerUp={onPointerUp}
@@ -199,7 +236,7 @@ export function Island() {
                 <GlassFill on={glass} />
               </div>
               <div className="absolute inset-0 overflow-hidden rounded-[inherit]">
-                <AnimatePresence mode="popLayout" initial={false}>
+                <AnimatePresence mode="popLayout" initial={false} onExitComplete={clean}>
                   <motion.div
                     key={view.kind}
                     className="absolute inset-0 flex items-start justify-center"
@@ -222,7 +259,7 @@ export function Island() {
               </div>
             </motion.div>
 
-            <AnimatePresence>
+            <AnimatePresence onExitComplete={clean}>
               {view.bubble && (
                 <motion.div
                   key="bubble"

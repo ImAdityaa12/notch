@@ -13,10 +13,10 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { useRef, useState, type KeyboardEvent, type PointerEvent, type WheelEvent } from "react";
+import { GooSlider } from "../island/GooSlider";
 import { IconButton, icon } from "../island/ui";
 import { commands } from "../lib/bridge";
-import { cn, duration, names } from "../lib/format";
+import { duration, names } from "../lib/format";
 import { recording, useIsland, type Power, type Privacy, type Volume } from "../store/island";
 
 export function VolumeIcon({ volume }: { volume: Volume | null }) {
@@ -78,33 +78,35 @@ export function SystemPanel() {
           <span className="mr-3 size-1.5 rounded-full bg-danger" />
         </div>
       )}
-      <div className="flex items-center gap-3">
+      <div className="flex items-start gap-3">
         <IconButton label={volume?.muted ? "Unmute" : "Mute"} onClick={commands.toggleMute}>
           <VolumeIcon volume={volume} />
         </IconButton>
-        <Slider
+        <GooSlider
           label="Volume"
           value={volume?.level ?? 0}
           dim={volume?.muted}
+          level={(v) => (volume?.muted ? "Muted" : volumeLevel(v))}
           onLive={commands.setVolume}
-          onNudge={nudgeVolume}
+          onCommit={nudgeVolume}
         />
-        <span className="w-8 text-right font-mono text-12 text-fg-2 tabular">
+        <span className="w-8 text-right font-mono text-12 leading-8 text-fg-2 tabular">
           {volume ? Math.round(volume.level * 100) : "–"}
         </span>
       </div>
       {brightness !== null && (
-        <div className="flex items-center gap-3">
+        <div className="flex items-start gap-3">
           <span className="grid size-8 place-items-center text-fg-2">
             <BrightnessIcon level={brightness} />
           </span>
-          <Slider
+          <GooSlider
             label="Brightness"
             value={brightness}
+            level={brightnessLevel}
             onLive={commands.setBrightness}
-            onNudge={nudgeBrightness}
+            onCommit={nudgeBrightness}
           />
-          <span className="w-8 text-right font-mono text-12 text-fg-2 tabular">
+          <span className="w-8 text-right font-mono text-12 leading-8 text-fg-2 tabular">
             {Math.round(brightness * 100)}
           </span>
         </div>
@@ -135,84 +137,17 @@ export function SystemPanel() {
   );
 }
 
-/** Horizontal slider: drag, click, arrow keys or the scroll wheel. `onLive`
- *  runs at most once a frame while dragging. */
-function Slider({
-  label,
-  value: current,
-  dim,
-  onLive,
-  onNudge,
-}: {
-  label: string;
-  value: number;
-  dim?: boolean;
-  onLive: (v: number) => void;
-  onNudge: (v: number) => void;
-}) {
-  const [drag, setDrag] = useState<number | null>(null);
-  const frame = useRef(0);
-  const value = drag ?? current;
+function volumeLevel(v: number) {
+  if (v <= 0) return "Silent";
+  if (v < 0.25) return "Quiet";
+  if (v < 0.6) return "Medium";
+  if (v < 0.9) return "Loud";
+  return "Max";
+}
 
-  const send = (v: number) => {
-    cancelAnimationFrame(frame.current);
-    frame.current = requestAnimationFrame(() => onLive(v));
-  };
-
-  const at = (e: PointerEvent<HTMLDivElement>) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
-  };
-
-  const nudge = (delta: number) => onNudge(Math.min(1, Math.max(0, value + delta)));
-
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === "ArrowRight" || e.key === "ArrowUp") nudge(0.02);
-    if (e.key === "ArrowLeft" || e.key === "ArrowDown") nudge(-0.02);
-  };
-
-  const onWheel = (e: WheelEvent) => nudge(e.deltaY < 0 ? 0.02 : -0.02);
-
-  return (
-    <div
-      role="slider"
-      aria-label={label}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={Math.round(value * 100)}
-      tabIndex={0}
-      className="relative flex h-8 flex-1 touch-none items-center"
-      onPointerDown={(e) => {
-        e.currentTarget.setPointerCapture(e.pointerId);
-        const v = at(e);
-        setDrag(v);
-        send(v);
-      }}
-      onPointerMove={(e) => {
-        if (drag === null) return;
-        const v = at(e);
-        setDrag(v);
-        send(v);
-      }}
-      onPointerUp={() => {
-        // Keep the dropped value until the system confirms it.
-        if (drag !== null) onNudge(drag);
-        setDrag(null);
-      }}
-      onPointerCancel={() => setDrag(null)}
-      onKeyDown={onKeyDown}
-      onWheel={onWheel}
-    >
-      <div className="h-1 w-full overflow-hidden rounded-full bg-raised-3">
-        <div
-          className={cn("h-full rounded-full", dim ? "bg-fg-muted" : "bg-fg")}
-          style={{ width: `${value * 100}%` }}
-        />
-      </div>
-      <div
-        className="absolute size-3 -translate-x-1/2 rounded-full bg-fg"
-        style={{ left: `${value * 100}%` }}
-      />
-    </div>
-  );
+function brightnessLevel(v: number) {
+  if (v < 0.25) return "Dim";
+  if (v < 0.6) return "Medium";
+  if (v < 0.9) return "Bright";
+  return "Max";
 }
