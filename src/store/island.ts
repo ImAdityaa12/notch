@@ -53,6 +53,34 @@ export type Notice = {
   icon: string | null;
 };
 
+export type Gpu = { name: string; usage: number; temp: number | null; memUsed: number; memTotal: number };
+export type Proc = { name: string; path: string | null; count: number; cpu: number; ram: number; gpu: number };
+/** The desktop picture of the island's monitor. */
+export type Wallpaper = {
+  src: string | null;
+  fit: "cover" | "contain" | "stretch" | "center" | "tile";
+  color: string;
+};
+
+/** Where the island's window sits on its monitor, and the monitor's size,
+ *  in CSS px. */
+export type ScreenFrame = { x: number; y: number; w: number; h: number };
+
+export type Stats = {
+  cpu: number;
+  cpuMhz: number | null;
+  cpuTemp: number | null;
+  cores: number;
+  ramUsed: number;
+  ramTotal: number;
+  gpus: Gpu[];
+  diskActive: number;
+  disks: { name: string; used: number; total: number }[];
+  netDown: number;
+  netUp: number;
+  top: Proc[];
+};
+
 /** An app from the Start menu's All apps list. */
 export type AppEntry = { id: string; name: string };
 
@@ -67,9 +95,18 @@ export type Modules = {
   privacy: boolean;
 };
 
+export type Theme = "classic" | "glass";
+
+export const THEMES: { id: Theme; label: string }[] = [
+  { id: "classic", label: "Classic" },
+  { id: "glass", label: "Glass" },
+];
+
 export type Settings = {
   openOn: "hover" | "click";
   idleAnimation: boolean;
+  /** Glass is lit by the wallpaper; classic is the solid black island. */
+  theme: Theme;
   autostart: boolean;
   modules: Modules;
   /** App ids on the home panel. Null until the user picks: then defaults. */
@@ -81,6 +118,7 @@ export type Settings = {
 export const defaultSettings: Settings = {
   openOn: "hover",
   idleAnimation: true,
+  theme: "glass",
   autostart: false,
   modules: {
     media: true,
@@ -110,7 +148,7 @@ export type Alert =
 
 type AlertInput = Alert extends infer A ? (A extends Alert ? Omit<A, "id"> : never) : never;
 
-export type Tab = "home" | "notifications" | "timer" | "shelf" | "clipboard" | "system";
+export type Tab = "home" | "notifications" | "stats" | "timer" | "shelf" | "clipboard" | "system";
 
 export type Timer = {
   durationMs: number;
@@ -138,7 +176,13 @@ type State = {
   /** Newest notification time the user has seen in the panel. */
   notificationsSeenMs: number;
   apps: AppEntry[];
+  /** Icons by app id or executable path. */
   appIcons: Record<string, string>;
+  /** Live only while the Stats tab is open. */
+  stats: Stats | null;
+  /** What the glass island is lit by. */
+  wallpaper: Wallpaper | null;
+  screenFrame: ScreenFrame | null;
   settings: Settings;
 
   hover: boolean;
@@ -186,6 +230,9 @@ export const useIsland = create<State & Actions>()((set, get) => ({
   notificationsSeenMs: 0,
   apps: [],
   appIcons: {},
+  stats: null,
+  wallpaper: null,
+  screenFrame: null,
   settings: defaultSettings,
 
   hover: false,
@@ -279,6 +326,7 @@ export function availableTabs(s: Pick<State, "settings">): Tab[] {
   const m = s.settings.modules;
   const tabs: Tab[] = ["home"];
   if (m.notifications) tabs.push("notifications");
+  tabs.push("stats");
   if (m.timer) tabs.push("timer");
   if (m.shelf) tabs.push("shelf");
   if (m.clipboard) tabs.push("clipboard");

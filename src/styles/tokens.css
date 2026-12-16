@@ -86,3 +86,43 @@ button {
 ::-webkit-scrollbar-thumb:hover {
   background: rgb(238 240 245 / 0.24);
 }
+
+/* Glass mode (liquid glass, after suraj-xd's Liquid Glass on 21st.dev).
+   Windows blurs the desktop behind the island; this adds the tint and the
+   bright rim light along the top-left and bottom-right edges, and lightens
+   the inner surfaces so they read as layers of glass, not opaque cards. */
+.glass {
+  --color-raised: rgb(255 255 255 / 0.07);
+  --color-raised-2: rgb(255 255 255 / 0.11);
+  --color-raised-3: rgb(255 255 255 / 0.17);
+  --color-hairline: rgb(255 255 255 / 0.1);
+}
+
+.glass-surface {
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / 0.08), rgb(255 255 255 / 0) 40%),
+    rgb(16 16 16 / var(--glass-tint, 0.6));
+  box-shadow: inset 0 1px 8px 0 rgb(255 255 255 / 0.05);
+}
+
+/* The rim: one soft, anti-aliased hairline that is brightest along the top,
+   where light catches the glass, and fades down the sides. */
+.glass-surface::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1px;
+  border-radius: inherit;
+  background: linear-gradient(
+    180deg,
+    rgb(255 255 255 / 0.26),
+    rgb(255 255 255 / 0.07) 40%,
+    rgb(255 255 255 / 0.04) 70%,
+    rgb(255 255 255 / 0.12)
+  );
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+}

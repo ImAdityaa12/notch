@@ -25,7 +25,7 @@ use crate::settings::{self, Position};
 pub const LABEL: &str = "island";
 /// Logical size of the window, matching tauri.conf.json.
 const WIN_W: f64 = 480.0;
-const WIN_H: f64 = 420.0;
+const WIN_H: f64 = 480.0;
 /// Dropped this close to the top center (logical px), the island snaps back
 /// to its home there.
 const SNAP_TOP: f64 = 24.0;
@@ -149,11 +149,15 @@ fn place(app: &AppHandle, win: &WebviewWindow) {
         .round() as i32;
 
     let mut placement = state.placement.lock().unwrap();
-    if matches!(*placement, Some(p) if p.origin == (x, y) && p.scale == scale) {
+    // Compare with where the window really is: Windows can move it on its
+    // own, for example when it applies display scaling after startup.
+    let actual = win.outer_position().ok().map(|p| (p.x, p.y));
+    if actual == Some((x, y)) && matches!(*placement, Some(p) if p.origin == (x, y) && p.scale == scale) {
         return;
     }
     let _ = win.set_position(PhysicalPosition::new(x, y));
     *placement = Some(Placement { origin: (x, y), scale });
+    crate::glass::nudge();
 }
 
 /// Apply a changed saved position at once.
