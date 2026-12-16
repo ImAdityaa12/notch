@@ -1,8 +1,9 @@
 // Settings, inside the open island. Saved by Rust as JSON in the app's
 // config folder; "Start with Windows" is the current user's Run key.
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { Chip, Toggle } from "../island/ui";
 import { commands } from "../lib/bridge";
+import { setIdleMedia, useIdleMedia } from "../lib/idleMedia";
 import { THEMES, useIsland, type Modules } from "../store/island";
 
 const MODULES: [keyof Modules, string][] = [
@@ -68,6 +69,9 @@ export function SettingsPanel() {
           onChange={(v) => commands.setSettings({ idleAnimation: v })}
         />
       </Row>
+      <Row label="Idle GIF">
+        <IdleGifPicker />
+      </Row>
       <Row label="Start with Windows">
         <Toggle
           label="Start with Windows"
@@ -94,6 +98,35 @@ export function SettingsPanel() {
             ? "Notification access is off in Windows privacy settings"
             : "Notifications need the packaged (MSIX) build of Notch"}
         </p>
+      )}
+    </div>
+  );
+}
+
+/** Choose a GIF (or other picture) for the idle pill, kept on this PC only. */
+function IdleGifPicker() {
+  const media = useIdleMedia();
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <div className="flex gap-1">
+      <input
+        ref={input}
+        type="file"
+        accept="image/gif,image/webp,image/png,image/apng,image/jpeg"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) void setIdleMedia(file);
+          e.target.value = "";
+        }}
+      />
+      <Chip selected={false} onClick={() => input.current?.click()}>
+        {media ? "Change" : "Choose"}
+      </Chip>
+      {media && (
+        <Chip selected={false} onClick={() => void setIdleMedia(null)}>
+          Remove
+        </Chip>
       )}
     </div>
   );

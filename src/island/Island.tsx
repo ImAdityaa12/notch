@@ -25,7 +25,8 @@ import {
 } from "../store/island";
 import { Expanded } from "./Expanded";
 import { GlassFill, useGlass } from "./Glass";
-import { Idle, useBreath, type Tone } from "./Idle";
+import { IDLE_MEDIA_W, Idle, useBreath, type Tone } from "./Idle";
+import { useIdleMedia } from "../lib/idleMedia";
 import { bubble, morph, swap } from "./motion";
 
 /** Must match the window width in tauri.conf.json. */
@@ -96,8 +97,13 @@ export function Island() {
   const [expandedH, setExpandedH] = useState(176);
   const onHeight = useCallback((h: number) => setExpandedH(Math.ceil(h)), []);
 
+  const idleMedia = useIdleMedia();
   const size =
-    view.kind === "expanded" ? { w: EXPANDED_W, h: expandedH, r: 28 } : SIZE[view.kind];
+    view.kind === "expanded"
+      ? { w: EXPANDED_W, h: expandedH, r: 28 }
+      : view.kind === "idle" && idleMedia
+        ? { ...SIZE.idle, w: IDLE_MEDIA_W }
+        : SIZE[view.kind];
 
   // Hover intent, from the Rust cursor watch. Only reacts to changes, so it
   // does not close the island on first render. In click mode hovering does
