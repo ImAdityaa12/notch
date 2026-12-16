@@ -1,10 +1,18 @@
 // Settings, inside the open island. Saved by Rust as JSON in the app's
 // config folder; "Start with Windows" is the current user's Run key.
-import { useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Chip, Toggle } from "../island/ui";
 import { commands } from "../lib/bridge";
 import { setIdleMedia, useIdleMedia } from "../lib/idleMedia";
-import { THEMES, useIsland, type Modules } from "../store/island";
+import { THEMES, useIsland, type IdleText, type Modules } from "../store/island";
+
+const IDLE_TEXT: [IdleText, string][] = [
+  ["time", "Time"],
+  ["text", "Your text"],
+  ["none", "Nothing"],
+];
+/** Room in the idle pill for about this many characters. */
+const IDLE_CUSTOM_MAX = 22;
 
 const MODULES: [keyof Modules, string][] = [
   ["media", "Now playing"],
@@ -72,6 +80,24 @@ export function SettingsPanel() {
       <Row label="Idle GIF">
         <IdleGifPicker />
       </Row>
+      <Row label="Idle text">
+        <div className="flex gap-1">
+          {IDLE_TEXT.map(([id, label]) => (
+            <Chip
+              key={id}
+              selected={settings.idleText === id}
+              onClick={() => commands.setSettings({ idleText: id })}
+            >
+              {label}
+            </Chip>
+          ))}
+        </div>
+      </Row>
+      {settings.idleText === "text" && (
+        <Row label="Your text">
+          <IdleTextInput value={settings.idleCustom} />
+        </Row>
+      )}
       <Row label="Start with Windows">
         <Toggle
           label="Start with Windows"
@@ -129,6 +155,35 @@ function IdleGifPicker() {
         </Chip>
       )}
     </div>
+  );
+}
+
+/** The idle pill's own words. Saved when typing pauses, on Enter and on
+ *  leaving the field, not on every key. */
+function IdleTextInput({ value }: { value: string }) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  useEffect(() => {
+    if (draft === value) return;
+    const id = setTimeout(() => commands.setSettings({ idleCustom: draft }), 500);
+    return () => clearTimeout(id);
+  }, [draft, value]);
+  const save = () => {
+    if (draft !== value) commands.setSettings({ idleCustom: draft });
+  };
+  return (
+    <input
+      value={draft}
+      maxLength={IDLE_CUSTOM_MAX}
+      placeholder="Hello, Miles"
+      spellCheck={false}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={save}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+      }}
+      className="h-7 w-44 rounded-lg bg-raised-2 px-2.5 text-13 text-fg outline-none placeholder:text-fg-muted focus:bg-raised-3"
+    />
   );
 }
 
