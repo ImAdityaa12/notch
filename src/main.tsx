@@ -8,6 +8,10 @@ import { Island } from "./island/Island";
 import { connect, inApp } from "./lib/bridge";
 import { seedDemo } from "./lib/demo";
 import { useTimerEngine } from "./modules/Timer";
+import { useIsland } from "./store/island";
+
+// Dev builds expose the store for inspection from DevTools.
+if (import.meta.env.DEV) Object.assign(window, { island: useIsland });
 
 function App() {
   useTimerEngine();

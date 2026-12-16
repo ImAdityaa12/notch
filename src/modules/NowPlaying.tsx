@@ -76,6 +76,22 @@ function Waveform({ color }: { color: string }) {
   );
 }
 
+/** Art in the split bubble, when another activity holds the main pill. */
+export function MediaBubble() {
+  const art = useIsland((s) => s.media?.art ?? null);
+  return (
+    <div className="size-5 overflow-hidden rounded-full bg-raised-2">
+      {art ? (
+        <img src={art} alt="" draggable={false} className="size-full object-cover" />
+      ) : (
+        <div className="grid size-full place-items-center text-fg-muted">
+          <Music size={12} strokeWidth={1.5} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* ---------- Expanded ---------- */
 
 export function MediaPanel() {

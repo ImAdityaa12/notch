@@ -6,14 +6,22 @@ See [PLAN.md](PLAN.md) for the design direction, states, animations, features an
 
 ## What works now
 
-- **Idle:** a black pill with a status dot and three bars. The dot pulses and the bars move while the laptop charges; otherwise the pill breathes slowly. Pauses in battery saver and after 10 minutes away.
-- **Hover to open:** push the cursor to the top center of the screen. Everywhere else the window is click-through.
-- **Now playing:** artwork, title, artist, play/pause, previous, next, seek, and a waveform driven by the real output level. Meant for any app that shows in the Windows media flyout (Spotify, browsers, Media Player); not yet tested against a real player.
-- **Volume:** a volume view when it changes, and a slider with mute in the System tab.
+- **Idle:** a black pill with a status dot and three bars. The dot is green and pulses while the laptop charges, red and pulsing while an app uses the microphone or camera, and red and still when the battery is low. Otherwise the pill breathes slowly. Pauses in battery saver, after 10 minutes away, or when turned off in settings.
+- **Open it:** push the cursor to the top center of the screen (or click it, if you choose "On click" in settings). Everywhere else the window is click-through.
+- **Now playing:** artwork, title, artist, play/pause, previous, next, seek, and a waveform driven by the real output level. Works with any app that shows in the Windows media flyout (Spotify, browsers, Media Player).
+- **Volume and brightness:** a short view when either changes, and sliders in the System tab. Brightness covers the built-in display; the row is hidden where Windows offers no brightness control.
 - **Battery:** charging and unplugged views, a low-battery alert at 20% and 10%, and time left in the System tab.
 - **Caps Lock:** a short on/off view.
-- **Timer:** 5, 15, 25 and 50 minute presets, a countdown in the pill, a split bubble when music also plays, and an alert with a chime when it ends.
-- Hides while a fullscreen game, video or presentation runs. Tray icon with Quit. Only one copy runs at a time.
+- **Timer:** 5, 15, 25 and 50 minute presets, a countdown in the pill and an alert with a chime when it ends.
+- **Shelf:** drop files on the island to keep them; drag them out into any app, click to open. The shelf keeps paths (not copies) and survives a restart.
+- **Clipboard history:** the last 20 text and image items, kept in memory only. Click one to copy it again. Content that password managers mark as private is not recorded, and turning the module off forgets everything.
+- **Downloads:** files arriving in the Downloads folder from Chrome, Edge or Firefox show in the pill with size and speed, and an alert offers to open the file or keep it on the shelf when it finishes.
+- **Microphone and camera:** a short view when an app starts using either, and a row in the System tab naming the apps.
+- **Bluetooth audio:** an alert when headphones or speakers connect or disconnect, with battery level when Windows reports it.
+- **Notifications:** new Windows notifications appear as an alert. Windows may require the packaged (MSIX) build for this; if it refuses access, settings says so.
+- **Split:** two activities at once (music and a timer, say) share the island, the second in a small bubble.
+- **Settings:** gear icon in the open island, or Settings in the tray menu. Hover or click to open, idle animation, start with Windows, and which modules show.
+- Hides while a fullscreen game, video or presentation runs. Tray icon with Settings, Pause and Quit. Only one copy runs at a time; launching it again opens settings.
 
 ## Run it
 
@@ -27,20 +35,27 @@ pnpm app:build    # build an installer
 
 ### Preview the design in a browser
 
-`pnpm dev`, then open `http://localhost:1420/?view=media` with sample data. The views are `idle`, `media`, `expanded`, `system`, `timer-panel`, `timer`, `split`, `volume`, `charging`, `caps` and `alert`.
+`pnpm dev`, then open `http://localhost:1420/?view=media` with sample data. The views are listed in `src/lib/demo.ts`: `idle`, `idle-recording`, `media`, `expanded`, `system`, `timer-panel`, `timer`, `split`, `shelf`, `shelf-empty`, `clipboard`, `settings`, `download`, `volume`, `brightness`, `charging`, `caps`, `privacy`, `alert`, `notification`, `download-done` and `device`.
 
 ## Structure
 
 ```
 src-tauri/src/
-  island.rs           window placement, click-through, hover detection
-  bus.rs              events to the UI, with a snapshot for late listeners
-  sources/media.rs    Windows media sessions (SMTC)
-  sources/audio.rs    volume, mute, output peak level
-  sources/system.rs   battery, Caps Lock, fullscreen apps, time away
+  island.rs                window placement, click-through, hover, pause and fullscreen hiding
+  bus.rs                   events to the UI, with a snapshot for late listeners
+  settings.rs              settings file and the Windows Run key for autostart
+  shelf.rs                 file shelf: drops, saved list, native drag out
+  sources/media.rs         Windows media sessions (SMTC)
+  sources/audio.rs         volume, mute, output peak level
+  sources/brightness.rs    built-in display brightness (WMI)
+  sources/system.rs        battery, Caps Lock, fullscreen apps, time away, mic and camera in use
+  sources/clipboard.rs     clipboard history
+  sources/downloads.rs     partial files in the Downloads folder
+  sources/devices.rs       Bluetooth audio devices
+  sources/notifications.rs Windows notifications
 src/
   island/             the island shell, morph, idle loop, tabs, motion settings
-  modules/            Now playing, Timer, System, short-lived views
+  modules/            Now playing, Timer, Shelf, Clipboard, Downloads, System, Settings, short-lived views
   store/island.ts     state and the priority rules for what the island shows
   styles/tokens.css   colors, type and radii
 ```

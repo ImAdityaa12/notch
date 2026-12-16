@@ -6,7 +6,19 @@ import { useRef, type RefObject } from "react";
 import { cn } from "../lib/format";
 import { useTicker, wave } from "../lib/ticker";
 
-export function Idle({ live, still }: { live: boolean; still: boolean }) {
+/** What the dot says: live (green, pulsing), danger-live (red, pulsing: mic
+ *  or camera in use), danger (red, still: battery low) or rest. */
+export type Tone = "live" | "danger-live" | "danger" | "rest";
+
+const DOT: Record<Tone, string> = {
+  live: "bg-live",
+  "danger-live": "bg-danger",
+  danger: "bg-danger",
+  rest: "bg-fg-muted",
+};
+
+export function Idle({ tone, still }: { tone: Tone; still: boolean }) {
+  const live = tone === "live" || tone === "danger-live";
   const dot = useRef<HTMLSpanElement>(null);
   const bars = useRef<(HTMLSpanElement | null)[]>([]);
 
@@ -26,7 +38,7 @@ export function Idle({ live, still }: { live: boolean; still: boolean }) {
 
   return (
     <div className="flex h-full items-center justify-center gap-3">
-      <span ref={dot} className={cn("size-1.5 rounded-full", live ? "bg-live" : "bg-fg-muted")} />
+      <span ref={dot} className={cn("size-1.5 rounded-full", DOT[tone])} />
       <span className="flex h-2 items-center gap-1" aria-hidden>
         {[0, 1, 2].map((i) => (
           <span

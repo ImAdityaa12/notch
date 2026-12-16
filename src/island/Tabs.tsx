@@ -1,15 +1,28 @@
 // PLAN.md section 6b: one indicator that slides between tabs (shared
-// layoutId), arrow keys and the scroll wheel switch tabs.
-import { motion } from "motion/react";
+// layoutId), arrow keys and the scroll wheel switch tabs. With five modules
+// the row would not fit as text, so tabs are icons and only the active one
+// shows its name.
+import { Clipboard, Layers, Music, SlidersHorizontal, Timer } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import { useRef, type KeyboardEvent, type WheelEvent } from "react";
 import { cn } from "../lib/format";
 import type { Tab } from "../store/island";
-import { glide } from "./motion";
+import { ease, glide } from "./motion";
 
 const LABEL: Record<Tab, string> = {
   media: "Now playing",
   timer: "Timer",
+  shelf: "Shelf",
+  clipboard: "Clipboard",
   system: "System",
+};
+
+const ICON: Record<Tab, typeof Music> = {
+  media: Music,
+  timer: Timer,
+  shelf: Layers,
+  clipboard: Clipboard,
+  system: SlidersHorizontal,
 };
 
 export function TabRow({
@@ -41,19 +54,24 @@ export function TabRow({
   };
 
   return (
-    <div role="tablist" className="flex items-center gap-1" onKeyDown={onKeyDown} onWheel={onWheel}>
+    <div role="tablist" className="flex items-center gap-0.5" onKeyDown={onKeyDown} onWheel={onWheel}>
       {tabs.map((t) => {
         const selected = t === active;
+        const Icon = ICON[t];
         return (
-          <button
+          <motion.button
             key={t}
+            layout="position"
+            transition={glide}
             type="button"
             role="tab"
             aria-selected={selected}
+            aria-label={LABEL[t]}
+            title={LABEL[t]}
             tabIndex={selected ? 0 : -1}
             onClick={() => onChange(t)}
             className={cn(
-              "relative h-7 rounded-lg px-3 text-13 transition-colors duration-150 ease-out",
+              "relative flex h-7 items-center rounded-lg px-2 text-13 transition-colors duration-150 ease-out",
               selected ? "text-fg" : "text-fg-2 hover:text-fg",
             )}
           >
@@ -64,8 +82,20 @@ export function TabRow({
                 className="absolute inset-0 rounded-lg bg-raised-2 shadow-[inset_0_0_0_1px_var(--color-hairline)]"
               />
             )}
-            <span className="relative">{LABEL[t]}</span>
-          </button>
+            <Icon size={16} strokeWidth={1.5} className="relative shrink-0" />
+            <AnimatePresence initial={false}>
+              {selected && (
+                <motion.span
+                  className="relative overflow-hidden whitespace-nowrap"
+                  initial={{ width: 0, opacity: 0 }}
+                  animate={{ width: "auto", opacity: 1, transition: { ...glide, opacity: { duration: 0.2, delay: 0.06, ease } } }}
+                  exit={{ width: 0, opacity: 0, transition: { ...glide, opacity: { duration: 0.1, ease } } }}
+                >
+                  <span className="pl-1.5">{LABEL[t]}</span>
+                </motion.span>
+              )}
+            </AnimatePresence>
+          </motion.button>
         );
       })}
     </div>

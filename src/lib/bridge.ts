@@ -1,7 +1,18 @@
 // Connects Rust events to the store, and UI actions to Rust commands.
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { useIsland, type Media, type Power, type Volume } from "../store/island";
+import {
+  useIsland,
+  type Clip,
+  type Device,
+  type Download,
+  type Media,
+  type Power,
+  type Privacy,
+  type Settings,
+  type ShelfItem,
+  type Volume,
+} from "../store/island";
 
 export const inApp = isTauri();
 
@@ -12,14 +23,50 @@ function call(cmd: string, args?: Record<string, unknown>) {
   invoke(cmd, args).catch(() => {});
 }
 
+type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] };
+
 export const commands = {
   media: (action: "toggle" | "next" | "prev") => call("media_command", { action }),
   seek: (ms: number) => call("media_seek", { ms }),
   setVolume: (level: number) => call("set_volume", { level }),
   toggleMute: () => call("toggle_mute"),
   setMeter: (on: boolean) => call("set_meter", { on }),
+  setBrightness: (level: number) => call("set_brightness", { level }),
   setHitRect: (x: number, y: number, w: number, h: number) =>
     call("set_hit_rect", { x, y, w, h }),
+
+  setSettings: (patch: DeepPartial<Settings>) => {
+    // Show the change at once; Rust publishes the saved result.
+    const s = useIsland.getState();
+    const cur = s.settings;
+    s.set({ settings: { ...cur, ...patch, modules: { ...cur.modules, ...patch.modules } } as Settings });
+    call("set_settings", { patch });
+  },
+
+  shelfAdd: (paths: string[]) => call("shelf_add", { paths }),
+  shelfRemove: (path: string) => {
+    const s = useIsland.getState();
+    s.set({ shelf: s.shelf.filter((i) => i.path !== path) });
+    call("shelf_remove", { path });
+  },
+  shelfClear: () => {
+    useIsland.getState().set({ shelf: [] });
+    call("shelf_clear");
+  },
+  shelfDrag: (paths: string[]) => call("shelf_drag", { paths }),
+  openPath: (path: string) => call("open_path", { path }),
+  revealPath: (path: string) => call("reveal_path", { path }),
+
+  clipCopy: (id: number) => call("clipboard_copy", { id }),
+  clipRemove: (id: number) => {
+    const s = useIsland.getState();
+    s.set({ clips: s.clips.filter((c) => c.id !== id) });
+    call("clipboard_remove", { id });
+  },
+  clipClear: () => {
+    useIsland.getState().set({ clips: [] });
+    call("clipboard_clear");
+  },
 };
 
 /* ---------- Peak level: too frequent for the store ---------- */
@@ -37,17 +84,19 @@ export function onPeak(fn: (peak: number) => void) {
   };
 }
 
-/* ---------- Events ---------- */
+/* ---------- State events (also kept in the Rust snapshot) ---------- */
 
 const BATTERY_LOW = [20, 10];
 
 type Handlers = Record<string, (payload: unknown, initial: boolean) => void>;
 
+const store = () => useIsland.getState();
+
 const handlers: Handlers = {
-  "media://state": (p) => useIsland.getState().set({ media: p as Media }),
+  "media://state": (p) => store().set({ media: p as Media }),
 
   "audio://volume": (p, initial) => {
-    const s = useIsland.getState();
+    const s = store();
     const next = p as Volume;
     const prev = s.volume;
     s.set({ volume: next });
@@ -56,8 +105,15 @@ const handlers: Handlers = {
     }
   },
 
+  "brightness://level": (p, initial) => {
+    const s = store();
+    const prev = s.brightness;
+    s.set({ brightness: p as number });
+    if (!initial && prev !== null && prev !== p) s.flash("brightness", 1500);
+  },
+
   "power://status": (p, initial) => {
-    const s = useIsland.getState();
+    const s = store();
     const next = p as Power;
     const prev = s.power;
     s.set({ power: next });
@@ -66,17 +122,65 @@ const handlers: Handlers = {
       s.flash(next.charging ? "charging" : "unplugged", next.charging ? 3000 : 2400);
     }
     const crossed = BATTERY_LOW.some((t) => prev.percent > t && next.percent <= t);
-    if (crossed && !next.charging) s.raise("battery-low");
+    if (crossed && !next.charging) s.raise({ kind: "battery-low" });
   },
 
   "keys://caps": (p, initial) => {
-    const s = useIsland.getState();
+    const s = store();
     s.set({ caps: p as boolean });
     if (!initial) s.flash("caps", 1200);
   },
 
-  "system://fullscreen": (p) => useIsland.getState().set({ fullscreen: p as boolean }),
-  "system://away": (p) => useIsland.getState().set({ away: p as boolean }),
+  "privacy://state": (p, initial) => {
+    const s = store();
+    const next = p as Privacy;
+    const prev = s.privacy;
+    s.set({ privacy: next });
+    const started =
+      next.mic.some((a) => !prev.mic.includes(a)) ||
+      next.camera.some((a) => !prev.camera.includes(a));
+    if (!initial && started) s.flash("privacy", 2400);
+  },
+
+  "settings://state": (p) => store().set({ settings: p as Settings }),
+  "shelf://items": (p) => store().set({ shelf: p as ShelfItem[] }),
+  "clipboard://items": (p) => store().set({ clips: p as Clip[] }),
+  "downloads://state": (p) => store().set({ downloads: p as Download[] }),
+  "devices://list": (p) => store().set({ devices: p as Device[] }),
+  "notifications://access": (p) => store().set({ notificationAccess: p as string }),
+  "system://fullscreen": (p) => store().set({ fullscreen: p as boolean }),
+  "system://away": (p) => store().set({ away: p as boolean }),
+};
+
+/* ---------- One-off events (not replayed on load) ---------- */
+
+type Notice = { id: number; app: string; title: string; body: string };
+type Done = { name: string; path: string; bytes: number };
+type DeviceChange = { id: string; name: string; connected: boolean };
+
+const events: Record<string, (payload: never) => void> = {
+  "island://hover": (on: boolean) => store().set({ hover: on }),
+
+  // Opened from the tray or a second launch.
+  "island://settings": () => store().set({ open: true, panel: "settings", alert: null }),
+
+  "shelf://drag": (on: boolean) => {
+    const s = store();
+    if (on && !s.dragOver) s.set({ dragOver: true, open: true, panel: "tabs", tab: "shelf", alert: null });
+    if (!on && s.dragOver) s.set({ dragOver: false });
+  },
+
+  "downloads://done": (d: Done) =>
+    store().raise({ kind: "download-done", name: d.name, path: d.path, bytes: d.bytes }, 6000),
+
+  "devices://change": (d: DeviceChange) =>
+    store().raise(
+      { kind: "device", deviceId: d.id, name: d.name, connected: d.connected },
+      d.connected ? 4000 : 2400,
+    ),
+
+  "notifications://new": (n: Notice) =>
+    store().raise({ kind: "notification", app: n.app, title: n.title, body: n.body }, 5000),
 };
 
 export async function connect() {
@@ -85,7 +189,7 @@ export async function connect() {
     ...Object.entries(handlers).map(([event, fn]) =>
       listen(event, (e) => fn(e.payload, false)),
     ),
-    listen<boolean>("island://hover", (e) => useIsland.getState().set({ hover: e.payload })),
+    ...Object.entries(events).map(([event, fn]) => listen(event, (e) => fn(e.payload as never))),
     listen<number>("audio://peak", (e) => peakListeners.forEach((fn) => fn(e.payload))),
   ]);
   // Anything sent before the listeners were attached.

@@ -1,25 +1,59 @@
-// Short-lived views: volume, charging, Caps Lock, and alerts.
-import { ArrowBigUp, BatteryCharging, BatteryWarning, Battery, TimerOff } from "lucide-react";
-import type { ReactNode } from "react";
+// Short-lived views: volume, brightness, charging, Caps Lock, microphone and
+// camera, and alerts.
+import {
+  ArrowBigUp,
+  Battery,
+  BatteryCharging,
+  BatteryWarning,
+  Bell,
+  Camera,
+  Download,
+  Headphones,
+  Mic,
+  TimerOff,
+} from "lucide-react";
+import type { MouseEvent, ReactNode } from "react";
 import { Button, icon } from "../island/ui";
-import { cn, duration } from "../lib/format";
+import { commands } from "../lib/bridge";
+import { bytes, cn, duration } from "../lib/format";
 import { useIsland } from "../store/island";
-import { VolumeIcon } from "./System";
+import { BrightnessIcon, privacyLabel, VolumeIcon } from "./System";
 
-export function VolumeOsd() {
-  const volume = useIsland((s) => s.volume);
-  const level = volume?.muted ? 0 : (volume?.level ?? 0);
+function LevelOsd({ glyph, level }: { glyph: ReactNode; level: number }) {
   return (
     <div className="flex h-full items-center gap-3 px-3">
-      <span className="text-fg-2">
-        <VolumeIcon volume={volume} />
-      </span>
+      <span className="text-fg-2">{glyph}</span>
       <div className="h-1 flex-1 overflow-hidden rounded-full bg-raised-3">
         <div className="h-full rounded-full bg-fg" style={{ width: `${level * 100}%` }} />
       </div>
       <span className="w-6 text-right font-mono text-12 text-fg-2 tabular">
         {Math.round(level * 100)}
       </span>
+    </div>
+  );
+}
+
+export function VolumeOsd() {
+  const volume = useIsland((s) => s.volume);
+  const level = volume?.muted ? 0 : (volume?.level ?? 0);
+  return <LevelOsd glyph={<VolumeIcon volume={volume} />} level={level} />;
+}
+
+export function BrightnessOsd() {
+  const level = useIsland((s) => s.brightness) ?? 0;
+  return <LevelOsd glyph={<BrightnessIcon level={level} />} level={level} />;
+}
+
+export function PrivacyOsd() {
+  const privacy = useIsland((s) => s.privacy);
+  return (
+    <div className="flex h-full items-center gap-2 px-3">
+      {privacy.camera.length ? (
+        <Camera {...icon} className="shrink-0 text-danger" />
+      ) : (
+        <Mic {...icon} className="shrink-0 text-danger" />
+      )}
+      <span className="min-w-0 flex-1 truncate text-13 text-fg">{privacyLabel(privacy)}</span>
     </div>
   );
 }
@@ -90,34 +124,69 @@ export function AlertView() {
   const alert = useIsland((s) => s.alert);
   const power = useIsland((s) => s.power);
   const timer = useIsland((s) => s.timer);
+  const devices = useIsland((s) => s.devices);
+  const shelfOn = useIsland((s) => s.settings.modules.shelf);
   const { dismissAlert, timerStart } = useIsland.getState();
   if (!alert) return null;
 
   let tile: ReactNode;
   let title: string;
   let detail: string;
-  let action: ReactNode = null;
+  let actions: ReactNode = null;
 
-  if (alert.kind === "battery-low") {
-    tile = <BatteryWarning {...icon} className="text-danger" />;
-    title = "Battery low";
-    detail = `${power?.percent ?? 0}% left`;
-    if (power?.secondsLeft) detail += ` · about ${duration(power.secondsLeft)}`;
-  } else {
-    tile = <TimerOff {...icon} className="text-fg-2" />;
-    title = "Timer done";
-    detail = `${Math.round(timer.durationMs / 60_000)} min timer finished`;
-    action = (
-      <Button
-        onClick={(e) => {
-          e.stopPropagation();
-          dismissAlert();
-          timerStart();
-        }}
-      >
-        Again
-      </Button>
-    );
+  /** A button inside the alert acts, then dismisses it. */
+  const act = (fn: () => void) => (e: MouseEvent) => {
+    e.stopPropagation();
+    dismissAlert();
+    fn();
+  };
+
+  switch (alert.kind) {
+    case "battery-low":
+      tile = <BatteryWarning {...icon} className="text-danger" />;
+      title = "Battery low";
+      detail = `${power?.percent ?? 0}% left`;
+      if (power?.secondsLeft) detail += ` · about ${duration(power.secondsLeft)}`;
+      break;
+
+    case "timer-done":
+      tile = <TimerOff {...icon} className="text-fg-2" />;
+      title = "Timer done";
+      detail = `${Math.round(timer.durationMs / 60_000)} min timer finished`;
+      actions = <Button onClick={act(timerStart)}>Again</Button>;
+      break;
+
+    case "notification":
+      tile = <Bell {...icon} className="text-fg-2" />;
+      title = alert.title || alert.app;
+      detail = alert.title ? [alert.app, alert.body].filter(Boolean).join(" · ") : alert.body;
+      break;
+
+    case "download-done":
+      tile = <Download {...icon} className="text-fg-2" />;
+      title = "Downloaded";
+      detail = `${alert.name} · ${bytes(alert.bytes)}`;
+      actions = (
+        <>
+          {shelfOn && <Button onClick={act(() => commands.shelfAdd([alert.path]))}>Keep</Button>}
+          <Button variant="primary" onClick={act(() => commands.openPath(alert.path))}>
+            Open
+          </Button>
+        </>
+      );
+      break;
+
+    case "device": {
+      const battery = devices.find((d) => d.id === alert.deviceId)?.battery ?? null;
+      tile = <Headphones {...icon} className={alert.connected ? "text-fg-2" : "text-fg-muted"} />;
+      title = alert.name;
+      detail = alert.connected
+        ? battery !== null
+          ? `Connected · ${battery}%`
+          : "Connected"
+        : "Disconnected";
+      break;
+    }
   }
 
   return (
@@ -133,7 +202,7 @@ export function AlertView() {
         <span className="block truncate text-14 font-medium text-fg">{title}</span>
         <span className="block truncate text-13 text-fg-2">{detail}</span>
       </span>
-      {action}
+      {actions && <span className="flex shrink-0 gap-2">{actions}</span>}
     </div>
   );
 }

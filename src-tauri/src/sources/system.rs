@@ -1,10 +1,10 @@
 //! Battery, Caps Lock, fullscreen apps and time away. All of these are cheap
 //! reads, so one thread polls them: Caps Lock every 100 ms, the rest every 2 s.
 
-use std::{sync::atomic::Ordering, thread, time::Duration};
+use std::{thread, time::Duration};
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 use windows::Win32::{
     System::{Power::GetSystemPowerStatus, Power::SYSTEM_POWER_STATUS, SystemInformation::GetTickCount},
     UI::{
@@ -18,7 +18,8 @@ use windows::Win32::{
 
 use crate::{
     bus::publish,
-    island::{IslandState, LABEL},
+    settings,
+    island::{set_hidden, Hide},
 };
 
 /// No input for this long pauses the idle animation.
@@ -35,6 +36,13 @@ struct Power {
     saver: bool,
 }
 
+/// Apps using the microphone or camera right now.
+#[derive(Serialize, Clone, Default, PartialEq)]
+struct Privacy {
+    mic: Vec<String>,
+    camera: Vec<String>,
+}
+
 pub fn start(app: &AppHandle) {
     let app = app.clone();
     thread::spawn(move || {
@@ -42,6 +50,7 @@ pub fn start(app: &AppHandle) {
         let mut power: Option<Power> = None;
         let mut fullscreen: Option<bool> = None;
         let mut away: Option<bool> = None;
+        let mut privacy: Option<Privacy> = None;
         let mut tick: u32 = 0;
         loop {
             let c = caps_lock();
@@ -60,9 +69,19 @@ pub fn start(app: &AppHandle) {
 
                 let f = fullscreen_app_running();
                 if fullscreen != Some(f) {
-                    set_hidden(&app, f);
+                    set_hidden(&app, Hide::Fullscreen, f);
                     publish(&app, "system://fullscreen", &f);
                     fullscreen = Some(f);
+                }
+
+                let p = if settings::enabled(&app, |m| m.privacy) {
+                    Privacy { mic: in_use("microphone"), camera: in_use("webcam") }
+                } else {
+                    Privacy::default()
+                };
+                if privacy.as_ref() != Some(&p) {
+                    publish(&app, "privacy://state", &p);
+                    privacy = Some(p);
                 }
 
                 let a = idle_ms() > AWAY_AFTER_MS;
@@ -118,13 +137,94 @@ fn idle_ms() -> u32 {
     }
 }
 
-/// Hide the island while a fullscreen game, video or presentation runs.
-fn set_hidden(app: &AppHandle, hidden: bool) {
-    app.state::<IslandState>().hidden.store(hidden, Ordering::Relaxed);
-    if let Some(win) = app.get_webview_window(LABEL) {
-        let _ = if hidden { win.hide() } else { win.show() };
-        if hidden {
-            let _ = win.set_ignore_cursor_events(true);
+/// Apps using a device, from the privacy store Windows keeps for the
+/// microphone and camera indicators: an app is using it while its
+/// `LastUsedTimeStop` is 0. Desktop apps sit under `NonPackaged`.
+fn in_use(device: &str) -> Vec<String> {
+    let base = format!(
+        "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\{device}"
+    );
+    let mut names = Vec::new();
+    for (path, packaged) in [(base.clone(), true), (format!("{base}\\NonPackaged"), false)] {
+        for key in registry::subkeys(&path) {
+            if key == "NonPackaged" {
+                continue;
+            }
+            let full = format!("{path}\\{key}");
+            let start = registry::qword(&full, "LastUsedTimeStart").unwrap_or(0);
+            let stop = registry::qword(&full, "LastUsedTimeStop").unwrap_or(1);
+            if start != 0 && stop == 0 {
+                let name = if packaged {
+                    // Microsoft.WindowsCamera_8wekyb3d8bbwe
+                    let family = key.split('_').next().unwrap_or(&key);
+                    family.rsplit('.').next().unwrap_or(family).to_string()
+                } else {
+                    // C:#Program Files#Zoom#bin#Zoom.exe
+                    key.replace('#', "\\")
+                };
+                let name = crate::sources::media::app_name(&name);
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
         }
+    }
+    names
+}
+
+mod registry {
+    use windows::{
+        core::{HSTRING, PWSTR},
+        Win32::{
+            Foundation::ERROR_SUCCESS,
+            System::Registry::{
+                RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER,
+                KEY_READ, RRF_RT_REG_QWORD,
+            },
+        },
+    };
+
+    pub fn subkeys(path: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut key = HKEY::default();
+        unsafe {
+            if RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(path), None, KEY_READ, &mut key)
+                != ERROR_SUCCESS
+            {
+                return out;
+            }
+            let mut buf = [0u16; 512];
+            let mut i = 0;
+            loop {
+                let mut len = buf.len() as u32;
+                let r = RegEnumKeyExW(key, i, Some(PWSTR(buf.as_mut_ptr())), &mut len, None, None, None, None);
+                if r != ERROR_SUCCESS {
+                    break;
+                }
+                out.push(String::from_utf16_lossy(&buf[..len as usize]));
+                i += 1;
+            }
+            let _ = RegCloseKey(key);
+        }
+        out
+    }
+
+    pub fn qword(path: &str, name: &str) -> Option<u64> {
+        let mut value = 0u64;
+        let mut size = 8u32;
+        unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                &HSTRING::from(path),
+                &HSTRING::from(name),
+                RRF_RT_REG_QWORD,
+                None,
+                Some((&mut value as *mut u64).cast()),
+                Some(&mut size),
+            )
+            .ok()
+            .ok()?;
+        }
+        Some(value)
     }
 }

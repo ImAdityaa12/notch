@@ -20,7 +20,7 @@ export function useTimerEngine() {
       if (Date.now() < endsAt) return;
       const s = useIsland.getState();
       s.set({ timer: { ...s.timer, endsAt: null, remainingMs: s.timer.durationMs } });
-      s.raise("timer-done", 6000);
+      s.raise({ kind: "timer-done" }, 6000);
       chime();
     }, 250);
     return () => clearInterval(id);

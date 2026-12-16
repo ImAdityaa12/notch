@@ -76,3 +76,36 @@ export function Chip({
 
 /** lucide props used everywhere: one size, one stroke. */
 export const icon = { size: 16, strokeWidth: 1.5 } as const;
+
+/** On/off switch. Monochrome like the primary button: the one accent color
+ *  stays reserved for what is live. */
+export function Toggle({
+  checked,
+  onChange,
+  label,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={() => onChange(!checked)}
+      className={cn(
+        "relative h-5 w-8 shrink-0 rounded-full transition-colors duration-150 ease-out",
+        checked ? "bg-fg" : "bg-raised-3",
+      )}
+    >
+      <span
+        className={cn(
+          "absolute top-0.5 left-0.5 size-4 rounded-full transition-[translate,background-color] duration-200 ease-out",
+          checked ? "translate-x-3 bg-island" : "translate-x-0 bg-fg-2",
+        )}
+      />
+    </button>
+  );
+}
