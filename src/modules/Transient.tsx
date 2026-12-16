@@ -157,7 +157,11 @@ export function AlertView() {
       break;
 
     case "notification":
-      tile = <Bell {...icon} className="text-fg-2" />;
+      tile = alert.icon ? (
+        <img src={alert.icon} alt="" draggable={false} className="size-7 object-contain" />
+      ) : (
+        <Bell {...icon} className="text-fg-2" />
+      );
       title = alert.title || alert.app;
       detail = alert.title ? [alert.app, alert.body].filter(Boolean).join(" · ") : alert.body;
       break;

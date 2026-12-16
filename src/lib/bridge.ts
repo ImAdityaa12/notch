@@ -3,10 +3,12 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
   useIsland,
+  type AppEntry,
   type Clip,
   type Device,
   type Download,
   type Media,
+  type Notice,
   type Power,
   type Privacy,
   type Settings,
@@ -34,6 +36,7 @@ export const commands = {
   setBrightness: (level: number) => call("set_brightness", { level }),
   setHitRect: (x: number, y: number, w: number, h: number) =>
     call("set_hit_rect", { x, y, w, h }),
+  dragIsland: () => call("island_drag"),
 
   setSettings: (patch: DeepPartial<Settings>) => {
     // Show the change at once; Rust publishes the saved result.
@@ -67,7 +70,41 @@ export const commands = {
     useIsland.getState().set({ clips: [] });
     call("clipboard_clear");
   },
+
+  notificationDismiss: (id: number) => {
+    const s = useIsland.getState();
+    s.set({ notifications: s.notifications.filter((n) => n.id !== id) });
+    call("notification_dismiss", { id });
+  },
+  notificationsClear: () => {
+    useIsland.getState().set({ notifications: [] });
+    call("notifications_clear");
+  },
+
+  appLaunch: (id: string) => {
+    // Get out of the way of the app that is starting.
+    useIsland.getState().set({ open: false });
+    call("app_launch", { id });
+  },
+  appsRefresh: () => call("apps_refresh"),
 };
+
+const iconRequests = new Set<string>();
+
+/** Fetch icons for these app ids once; they land in the store. */
+export function loadAppIcons(ids: string[]) {
+  if (!inApp) return;
+  const have = useIsland.getState().appIcons;
+  const want = ids.filter((id) => !have[id] && !iconRequests.has(id));
+  if (want.length === 0) return;
+  want.forEach((id) => iconRequests.add(id));
+  invoke<Record<string, string>>("app_icons", { ids: want })
+    .then((found) => {
+      const s = useIsland.getState();
+      s.set({ appIcons: { ...s.appIcons, ...found } });
+    })
+    .catch(() => want.forEach((id) => iconRequests.delete(id)));
+}
 
 /* ---------- Peak level: too frequent for the store ---------- */
 
@@ -148,18 +185,27 @@ const handlers: Handlers = {
   "downloads://state": (p) => store().set({ downloads: p as Download[] }),
   "devices://list": (p) => store().set({ devices: p as Device[] }),
   "notifications://access": (p) => store().set({ notificationAccess: p as string }),
+  "notifications://list": (p, initial) => {
+    const list = (p as Notice[]).map((n) => ({ ...n, title: n.title.trim(), body: n.body.trim() }));
+    const s = store();
+    // What was there at launch counts as seen; only new ones get the dot.
+    if (initial && s.notificationsSeenMs === 0) {
+      s.set({ notifications: list, notificationsSeenMs: list[0]?.atMs ?? Date.now() });
+    } else s.set({ notifications: list });
+  },
+  "apps://list": (p) => store().set({ apps: p as AppEntry[] }),
   "system://fullscreen": (p) => store().set({ fullscreen: p as boolean }),
   "system://away": (p) => store().set({ away: p as boolean }),
 };
 
 /* ---------- One-off events (not replayed on load) ---------- */
 
-type Notice = { id: number; app: string; title: string; body: string };
 type Done = { name: string; path: string; bytes: number };
 type DeviceChange = { id: string; name: string; connected: boolean };
 
 const events: Record<string, (payload: never) => void> = {
   "island://hover": (on: boolean) => store().set({ hover: on }),
+  "island://dragging": (on: boolean) => store().set({ moving: on }),
 
   // Opened from the tray or a second launch.
   "island://settings": () => store().set({ open: true, panel: "settings", alert: null }),
@@ -180,7 +226,10 @@ const events: Record<string, (payload: never) => void> = {
     ),
 
   "notifications://new": (n: Notice) =>
-    store().raise({ kind: "notification", app: n.app, title: n.title, body: n.body }, 5000),
+    store().raise(
+      { kind: "notification", app: n.app, title: n.title.trim(), body: n.body.trim(), icon: n.icon },
+      5000,
+    ),
 };
 
 export async function connect() {

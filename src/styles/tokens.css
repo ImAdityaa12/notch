@@ -67,3 +67,22 @@ button {
 /* The idle animation (PLAN.md section 5) is driven by src/lib/ticker.ts, not
    CSS keyframes: Chromium redraws the transparent window at full frame rate
    while any CSS animation runs, which costs about 15% of a core. */
+
+/* Thin, quiet scrollbars for the lists in the panel. */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-button {
+  display: none;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgb(238 240 245 / 0.14);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgb(238 240 245 / 0.24);
+}

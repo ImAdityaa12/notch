@@ -2,23 +2,25 @@
 // layoutId), arrow keys and the scroll wheel switch tabs. With five modules
 // the row would not fit as text, so tabs are icons and only the active one
 // shows its name.
-import { Clipboard, Layers, Music, SlidersHorizontal, Timer } from "lucide-react";
+import { Bell, Clipboard, House, Layers, SlidersHorizontal, Timer } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useRef, type KeyboardEvent, type WheelEvent } from "react";
 import { cn } from "../lib/format";
-import type { Tab } from "../store/island";
+import { unseen, useIsland, type Tab } from "../store/island";
 import { ease, glide } from "./motion";
 
 const LABEL: Record<Tab, string> = {
-  media: "Now playing",
+  home: "Home",
+  notifications: "Notifications",
   timer: "Timer",
   shelf: "Shelf",
   clipboard: "Clipboard",
   system: "System",
 };
 
-const ICON: Record<Tab, typeof Music> = {
-  media: Music,
+const ICON: Record<Tab, typeof House> = {
+  home: House,
+  notifications: Bell,
   timer: Timer,
   shelf: Layers,
   clipboard: Clipboard,
@@ -35,6 +37,7 @@ export function TabRow({
   onChange: (tab: Tab) => void;
 }) {
   const lastWheel = useRef(0);
+  const fresh = useIsland(unseen);
 
   const step = (delta: number) => {
     const i = tabs.indexOf(active) + delta;
@@ -82,7 +85,12 @@ export function TabRow({
                 className="absolute inset-0 rounded-lg bg-raised-2 shadow-[inset_0_0_0_1px_var(--color-hairline)]"
               />
             )}
-            <Icon size={16} strokeWidth={1.5} className="relative shrink-0" />
+            <span className="relative shrink-0">
+              <Icon size={16} strokeWidth={1.5} />
+              {t === "notifications" && fresh > 0 && !selected && (
+                <span className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-danger" />
+              )}
+            </span>
             <AnimatePresence initial={false}>
               {selected && (
                 <motion.span

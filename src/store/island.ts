@@ -42,6 +42,20 @@ export type Download = { id: string; name: string; bytes: number; speed: number 
 export type Device = { id: string; name: string; battery: number | null };
 export type Privacy = { mic: string[]; camera: string[] };
 
+/** A notification still in the Windows notification center. */
+export type Notice = {
+  id: number;
+  app: string;
+  title: string;
+  body: string;
+  atMs: number;
+  /** PNG data URL of the app's logo, when Windows has one. */
+  icon: string | null;
+};
+
+/** An app from the Start menu's All apps list. */
+export type AppEntry = { id: string; name: string };
+
 export type Modules = {
   media: boolean;
   timer: boolean;
@@ -58,6 +72,10 @@ export type Settings = {
   idleAnimation: boolean;
   autostart: boolean;
   modules: Modules;
+  /** App ids on the home panel. Null until the user picks: then defaults. */
+  pinnedApps: string[] | null;
+  /** Where the user dragged the island; null is the top center. */
+  position: { monitor: string; x: number; y: number } | null;
 };
 
 export const defaultSettings: Settings = {
@@ -74,6 +92,8 @@ export const defaultSettings: Settings = {
     devices: true,
     privacy: true,
   },
+  pinnedApps: null,
+  position: null,
 };
 
 /** Short-lived views that replace the island's content for a moment. */
@@ -84,13 +104,13 @@ export type TransientKind = "volume" | "brightness" | "charging" | "unplugged" |
 export type Alert =
   | { kind: "battery-low"; id: number }
   | { kind: "timer-done"; id: number }
-  | { kind: "notification"; id: number; app: string; title: string; body: string }
+  | { kind: "notification"; id: number; app: string; title: string; body: string; icon: string | null }
   | { kind: "download-done"; id: number; name: string; path: string; bytes: number }
   | { kind: "device"; id: number; deviceId: string; name: string; connected: boolean };
 
 type AlertInput = Alert extends infer A ? (A extends Alert ? Omit<A, "id"> : never) : never;
 
-export type Tab = "media" | "timer" | "shelf" | "clipboard" | "system";
+export type Tab = "home" | "notifications" | "timer" | "shelf" | "clipboard" | "system";
 
 export type Timer = {
   durationMs: number;
@@ -114,6 +134,11 @@ type State = {
   devices: Device[];
   /** "allowed", "denied", "unavailable" (no package identity) or null. */
   notificationAccess: string | null;
+  notifications: Notice[];
+  /** Newest notification time the user has seen in the panel. */
+  notificationsSeenMs: number;
+  apps: AppEntry[];
+  appIcons: Record<string, string>;
   settings: Settings;
 
   hover: boolean;
@@ -122,6 +147,8 @@ type State = {
   panel: "tabs" | "settings";
   /** Files are being dragged over the island. */
   dragOver: boolean;
+  /** The island itself is being moved. */
+  moving: boolean;
   fullscreen: boolean;
   away: boolean;
   transient: { kind: TransientKind; id: number } | null;
@@ -155,18 +182,23 @@ export const useIsland = create<State & Actions>()((set, get) => ({
   downloads: [],
   devices: [],
   notificationAccess: null,
+  notifications: [],
+  notificationsSeenMs: 0,
+  apps: [],
+  appIcons: {},
   settings: defaultSettings,
 
   hover: false,
   open: false,
   panel: "tabs",
   dragOver: false,
+  moving: false,
   fullscreen: false,
   away: false,
   transient: null,
   alert: null,
   timer: { durationMs: 25 * 60_000, endsAt: null, remainingMs: 25 * 60_000 },
-  tab: "system",
+  tab: "home",
 
   set: (patch) => set(patch),
 
@@ -243,10 +275,10 @@ export function pickView(s: State): View {
   return { kind: "idle", bubble: null };
 }
 
-export function availableTabs(s: Pick<State, "media" | "settings">): Tab[] {
+export function availableTabs(s: Pick<State, "settings">): Tab[] {
   const m = s.settings.modules;
-  const tabs: Tab[] = [];
-  if (m.media && s.media?.hasSession) tabs.push("media");
+  const tabs: Tab[] = ["home"];
+  if (m.notifications) tabs.push("notifications");
   if (m.timer) tabs.push("timer");
   if (m.shelf) tabs.push("shelf");
   if (m.clipboard) tabs.push("clipboard");
@@ -257,4 +289,9 @@ export function availableTabs(s: Pick<State, "media" | "settings">): Tab[] {
 /** Something is using the microphone or camera right now. */
 export function recording(p: Privacy) {
   return p.mic.length > 0 || p.camera.length > 0;
+}
+
+/** Notifications newer than the last time the panel showed them. */
+export function unseen(s: Pick<State, "notifications" | "notificationsSeenMs">) {
+  return s.notifications.filter((n) => n.atMs > s.notificationsSeenMs).length;
 }

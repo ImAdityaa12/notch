@@ -7,6 +7,8 @@ export const VIEWS = [
   "idle-recording",
   "media",
   "expanded",
+  "home-empty",
+  "notifications",
   "system",
   "timer-panel",
   "timer",
@@ -75,7 +77,22 @@ export function seedDemo() {
     shelf: view === "shelf-empty" ? [] : shelf,
     clips,
     devices: [{ id: "bt1", name: "Pixel Buds Pro", battery: 80 }],
-    notificationAccess: "unavailable",
+    notificationAccess: "allowed",
+    apps: [
+      { id: "chrome", name: "Google Chrome" },
+      { id: "spotify", name: "Spotify" },
+      { id: "explorer", name: "File Explorer" },
+      { id: "code", name: "Visual Studio Code" },
+      { id: "slack", name: "Slack" },
+      { id: "terminal", name: "Terminal" },
+      { id: "settings", name: "Settings" },
+      { id: "calc", name: "Calculator" },
+    ],
+    notifications: [
+      { id: 3, app: "Slack", title: "Mira Okafor", body: "Pushed the new build, can you check the tray menu?", atMs: now - 60_000, icon: null },
+      { id: 2, app: "Google Chrome", title: "Calendar", body: "Design review in 15 minutes", atMs: now - 14 * 60_000, icon: null },
+      { id: 1, app: "Settings", title: "Updates are ready", body: "Restart to finish installing.", atMs: now - 3 * 3600_000, icon: null },
+    ],
   });
 
   switch (view) {
@@ -83,7 +100,13 @@ export function seedDemo() {
       s.set({ privacy: { mic: ["Zoom"], camera: [] } });
       break;
     case "expanded":
-      s.set({ open: true, tab: "media" });
+      s.set({ open: true, tab: "home" });
+      break;
+    case "home-empty":
+      s.set({ open: true, tab: "home", media: null });
+      break;
+    case "notifications":
+      s.set({ open: true, tab: "notifications", media: paused });
       break;
     case "system":
       s.set({ open: true, tab: "system", media: paused, privacy: { mic: ["Zoom"], camera: ["Zoom"] } });
@@ -134,7 +157,7 @@ export function seedDemo() {
       s.raise({ kind: "battery-low" }, 1e9);
       break;
     case "notification":
-      s.raise({ kind: "notification", app: "Slack", title: "Mira Okafor", body: "Pushed the new build, can you check the tray menu?" }, 1e9);
+      s.raise({ kind: "notification", app: "Slack", title: "Mira Okafor", body: "Pushed the new build, can you check the tray menu?", icon: null }, 1e9);
       break;
     case "download-done":
       s.raise({ kind: "download-done", name: "night-ferry-stems.zip", path: "C:\\Users\\me\\Downloads\\night-ferry-stems.zip", bytes: 412_000_000 }, 1e9);

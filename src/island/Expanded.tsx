@@ -4,7 +4,8 @@ import { useLayoutEffect, useRef, useState, type ComponentType } from "react";
 import { timeOfDay } from "../lib/format";
 import { useNow } from "../lib/hooks";
 import { ClipboardPanel } from "../modules/Clipboard";
-import { MediaPanel } from "../modules/NowPlaying";
+import { HomePanel } from "../modules/Home";
+import { NotificationsPanel } from "../modules/Notifications";
 import { SettingsPanel } from "../modules/Settings";
 import { ShelfPanel } from "../modules/Shelf";
 import { SystemPanel } from "../modules/System";
@@ -15,7 +16,8 @@ import { TabRow } from "./Tabs";
 import { IconButton, icon } from "./ui";
 
 const PANELS: Record<Tab, ComponentType> = {
-  media: MediaPanel,
+  home: HomePanel,
+  notifications: NotificationsPanel,
   timer: TimerPanel,
   shelf: ShelfPanel,
   clipboard: ClipboardPanel,
@@ -26,7 +28,6 @@ const PANELS: Record<Tab, ComponentType> = {
  *  makes the height change between tabs animate instead of snap. */
 export function Expanded({ onHeight }: { onHeight: (h: number) => void }) {
   const ref = useRef<HTMLDivElement>(null);
-  const media = useIsland((s) => s.media);
   const settings = useIsland((s) => s.settings);
   const tab = useIsland((s) => s.tab);
   const panel = useIsland((s) => s.panel);
@@ -34,7 +35,7 @@ export function Expanded({ onHeight }: { onHeight: (h: number) => void }) {
   const [dir, setDir] = useState(1);
   const now = useNow(15_000);
 
-  const tabs = availableTabs({ media, settings });
+  const tabs = availableTabs({ settings });
   const current = tabs.includes(tab) ? tab : tabs[0];
   // Settings sits to the right of every tab.
   const key = panel === "settings" ? "settings" : current;

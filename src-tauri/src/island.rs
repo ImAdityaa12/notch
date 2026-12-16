@@ -1,5 +1,6 @@
-//! The island window: placement at the top center of the primary display,
-//! and click-through everywhere except over the pill.
+//! The island window: placement (top center of the primary display, or
+//! wherever the user dragged it), and click-through everywhere except over
+//! the pill.
 //!
 //! The OS window has a fixed size and never resizes; the pill animates inside
 //! it. The window ignores the mouse by default. A light thread watches the
@@ -17,11 +18,18 @@ use std::{
     time::Duration,
 };
 
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, Monitor, PhysicalPosition, State, WebviewWindow};
+
+use crate::settings::{self, Position};
 
 pub const LABEL: &str = "island";
 /// Logical size of the window, matching tauri.conf.json.
 const WIN_W: f64 = 480.0;
+const WIN_H: f64 = 420.0;
+/// Dropped this close to the top center (logical px), the island snaps back
+/// to its home there.
+const SNAP_TOP: f64 = 24.0;
+const SNAP_CENTER: f64 = 64.0;
 
 #[derive(Clone, Copy)]
 struct Rect {
@@ -35,7 +43,6 @@ struct Rect {
 struct Placement {
     origin: (i32, i32),
     scale: f64,
-    monitor: (i32, i32, u32, u32),
 }
 
 pub struct IslandState {
@@ -46,6 +53,8 @@ pub struct IslandState {
     paused: AtomicBool,
     /// A fullscreen game, video or presentation is running.
     fullscreen: AtomicBool,
+    /// The user is dragging the island to a new place.
+    dragging: AtomicBool,
 }
 
 pub enum Hide {
@@ -93,6 +102,7 @@ pub fn setup(app: &mut tauri::App) -> tauri::Result<()> {
         hidden: AtomicBool::new(false),
         paused: AtomicBool::new(false),
         fullscreen: AtomicBool::new(false),
+        dragging: AtomicBool::new(false),
     });
     let win = app
         .get_webview_window(LABEL)
@@ -104,24 +114,157 @@ pub fn setup(app: &mut tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Center the window on the top edge of the primary display. Does nothing if
-/// the display has not changed since the last call.
+/// The display a saved position names, or the primary display.
+fn monitor_for(win: &WebviewWindow, pos: Option<&Position>) -> Option<Monitor> {
+    let named = pos.and_then(|p| {
+        win.available_monitors()
+            .ok()?
+            .into_iter()
+            .find(|m| m.name().is_some_and(|n| *n == p.monitor))
+    });
+    named.or_else(|| win.primary_monitor().ok().flatten())
+}
+
+/// Put the window where the settings say: the saved position, or the top
+/// center of the primary display. Does nothing if it is already there, so
+/// it is cheap to call on a timer to follow display changes.
 fn place(app: &AppHandle, win: &WebviewWindow) {
-    let Ok(Some(m)) = win.primary_monitor() else {
-        return;
-    };
-    let (mp, ms) = (m.position(), m.size());
-    let key = (mp.x, mp.y, ms.width, ms.height);
     let state = app.state::<IslandState>();
-    let mut placement = state.placement.lock().unwrap();
-    if matches!(*placement, Some(p) if p.monitor == key && p.scale == m.scale_factor()) {
+    if state.dragging.load(Ordering::Relaxed) {
         return;
     }
-    let scale = m.scale_factor();
-    let w = (WIN_W * scale).round() as i32;
-    let origin = (mp.x + (ms.width as i32 - w) / 2, mp.y);
-    let _ = win.set_position(PhysicalPosition::new(origin.0, origin.1));
-    *placement = Some(Placement { origin, scale, monitor: key });
+    let pos = settings::get(app).position;
+    let Some(m) = monitor_for(win, pos.as_ref()) else {
+        return;
+    };
+    let (mp, ms, scale) = (m.position(), m.size(), m.scale_factor());
+    let (fx, top) = pos.as_ref().map_or((0.5, 0.0), |p| (p.x, p.y));
+    let (w, h) = (WIN_W * scale, WIN_H * scale);
+    // Keep the whole window on the display.
+    let x = (mp.x as f64 + fx * ms.width as f64 - w / 2.0)
+        .clamp(mp.x as f64, (mp.x as f64 + ms.width as f64 - w).max(mp.x as f64))
+        .round() as i32;
+    let y = (mp.y as f64 + top * scale)
+        .clamp(mp.y as f64, (mp.y as f64 + ms.height as f64 - h).max(mp.y as f64))
+        .round() as i32;
+
+    let mut placement = state.placement.lock().unwrap();
+    if matches!(*placement, Some(p) if p.origin == (x, y) && p.scale == scale) {
+        return;
+    }
+    let _ = win.set_position(PhysicalPosition::new(x, y));
+    *placement = Some(Placement { origin: (x, y), scale });
+}
+
+/// Apply a changed saved position at once.
+pub fn reposition(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window(LABEL) {
+        place(app, &win);
+    }
+}
+
+/// Start moving the island with the mouse. The UI calls this once the
+/// pressed cursor has moved a few pixels, so a plain click still opens it.
+/// Windows runs the move; a watcher waits for the button to come up, then
+/// snaps and saves the new place.
+#[tauri::command]
+pub fn island_drag(app: AppHandle) {
+    let state = app.state::<IslandState>();
+    if state.dragging.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let Some(win) = app.get_webview_window(LABEL) else {
+        state.dragging.store(false, Ordering::Relaxed);
+        return;
+    };
+    let _ = app.emit("island://dragging", true);
+    if win.start_dragging().is_err() {
+        state.dragging.store(false, Ordering::Relaxed);
+        let _ = app.emit("island://dragging", false);
+        return;
+    }
+    let app = app.clone();
+    thread::spawn(move || {
+        // Give Windows a moment to take the mouse, then wait for release.
+        thread::sleep(Duration::from_millis(60));
+        while mouse_down() {
+            thread::sleep(Duration::from_millis(16));
+        }
+        thread::sleep(Duration::from_millis(40));
+        finish_drag(&app, &win);
+    });
+}
+
+fn finish_drag(app: &AppHandle, win: &WebviewWindow) {
+    let state = app.state::<IslandState>();
+    let saved = win.outer_position().ok().and_then(|at| {
+        // The display under the window's top center, else the primary.
+        let probe_scale = win.scale_factor().unwrap_or(1.0);
+        let cx = at.x as f64 + WIN_W * probe_scale / 2.0;
+        let m = win
+            .available_monitors()
+            .ok()?
+            .into_iter()
+            .find(|m| {
+                let (p, s) = (m.position(), m.size());
+                cx >= p.x as f64
+                    && cx < p.x as f64 + s.width as f64
+                    && at.y + 4 >= p.y
+                    && at.y < p.y + s.height as i32
+            })
+            .or_else(|| win.primary_monitor().ok().flatten())?;
+        let (mp, ms, scale) = (m.position(), m.size(), m.scale_factor());
+        let half = WIN_W * scale / 2.0 / ms.width as f64;
+        let mut fx = ((at.x as f64 + WIN_W * scale / 2.0 - mp.x as f64) / ms.width as f64)
+            .clamp(half, 1.0 - half);
+        let mut top = ((at.y - mp.y) as f64 / scale).clamp(0.0, (ms.height as f64 / scale - WIN_H).max(0.0));
+        if top < SNAP_TOP {
+            top = 0.0;
+        }
+        let from_center = (fx - 0.5).abs() * ms.width as f64 / scale;
+        let primary = win.primary_monitor().ok().flatten().and_then(|p| p.name().cloned());
+        if top == 0.0 && from_center < SNAP_CENTER {
+            fx = 0.5;
+            // Home on the primary display is the default: store nothing.
+            if m.name().cloned() == primary {
+                return Some(None);
+            }
+        }
+        Some(Some(Position { monitor: m.name().cloned().unwrap_or_default(), x: fx, y: top }))
+    });
+    // Forget where the window was, so placing it moves it to the snapped spot.
+    *state.placement.lock().unwrap() = None;
+    state.dragging.store(false, Ordering::Relaxed);
+    if let Some(pos) = saved {
+        settings::set_position(app, pos);
+    }
+    place(app, win);
+    let _ = app.emit("island://dragging", false);
+}
+
+/// Back to the top center of the primary display.
+pub fn reset_position(app: &AppHandle) {
+    settings::set_position(app, None);
+    reposition(app);
+}
+
+#[cfg(windows)]
+fn mouse_down() -> bool {
+    use windows::Win32::UI::{
+        Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON},
+        WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON},
+    };
+    unsafe {
+        // GetAsyncKeyState reads physical buttons: with buttons swapped the
+        // primary one is the right.
+        let key = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON };
+        GetAsyncKeyState(key.0 as i32) as u16 & 0x8000 != 0
+    }
+}
+
+#[cfg(not(windows))]
+fn mouse_down() -> bool {
+    false
 }
 
 fn spawn_cursor_watch(app: AppHandle) {
@@ -140,6 +283,11 @@ fn spawn_cursor_watch(app: AppHandle) {
             }
 
             let state = app.state::<IslandState>();
+            // While dragging the window follows the cursor; leave the mouse
+            // with the window until the drop.
+            if state.dragging.load(Ordering::Relaxed) {
+                continue;
+            }
             let now = !state.hidden.load(Ordering::Relaxed) && cursor_over_pill(&state);
             if now != inside {
                 inside = now;
