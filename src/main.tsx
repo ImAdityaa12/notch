@@ -1,0 +1,28 @@
+import "@fontsource-variable/geist";
+import "@fontsource-variable/geist-mono";
+import "./styles/tokens.css";
+
+import { StrictMode, useEffect } from "react";
+import { createRoot } from "react-dom/client";
+import { Island } from "./island/Island";
+import { connect, inApp } from "./lib/bridge";
+import { seedDemo } from "./lib/demo";
+import { useTimerEngine } from "./modules/Timer";
+
+function App() {
+  useTimerEngine();
+  useEffect(() => {
+    if (inApp) connect();
+    else seedDemo();
+    const block = (e: Event) => e.preventDefault();
+    document.addEventListener("contextmenu", block);
+    return () => document.removeEventListener("contextmenu", block);
+  }, []);
+  return <Island />;
+}
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <App />
+  </StrictMode>,
+);

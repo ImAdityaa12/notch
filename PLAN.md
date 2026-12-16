@@ -2,7 +2,7 @@
 
 A Dynamic Island for Windows laptops. It sits at the top center of the screen as a small black pill, grows to show what is happening (music, charging, a timer, a download) and opens into a panel you can control without switching windows.
 
-This document is the plan only. No code has been written yet.
+This document is the plan. Progress is tracked in section 12.
 
 ---
 
@@ -108,7 +108,7 @@ Rules carried over from unslop:
 - Numbers use `font-variant-numeric: tabular-nums` and Geist Mono for time and percentages.
 - Weights are 400 and 500 only. Hierarchy comes from size and color.
 - Type sizes are 12, 13, 14 and 16 only.
-- Animate `transform` and `opacity` only. Size changes go through Motion `layout`, which animates with transforms (FLIP), never raw width or height.
+- Animate `transform` and `opacity` only, with one exception: the island's own width, height and radius are animated directly by the morph spring. A transform-based (FLIP) morph stretches the content inside during the spring, and the island is a handful of nodes in its own window, so the layout cost is negligible. Every loop and every element inside the island still uses transform and opacity only.
 
 ---
 
@@ -126,10 +126,10 @@ What the reference does:
 
 How we adapt it:
 
-1. **No layout animation in the loop.** The reference animates `width` and `height`, which causes layout work on every frame. We animate a background layer with `scaleX` (96 to 112, which is 1 to 1.167) while the content stays still, and the bars use `scaleY` with `transform-origin: center`.
-2. **CSS keyframes, not JS, for the loop.** An animation that runs all day must stay on the compositor. Plain `@keyframes` on transform and opacity keeps idle CPU near zero. Motion is used only for state changes.
-3. **The loop means something.** unslop forbids pulsing on things that are not live, so the dot pulses only while something is live (audio playing, charging). When nothing is live, the dot is static at `--text-muted` and the bars rest at their lowest. The pill keeps a slower breath (3.2 s, ±6%) so the island still feels alive, which is the idle look you asked for.
-4. **Stops when it should.** The loop pauses when Windows "reduce animations" is on (`prefers-reduced-motion`), in battery saver, while a fullscreen app runs, and after 10 minutes with no input. A setting can turn it off.
+1. **No layout animation in the loop.** The reference animates `width` and `height`, which causes layout work on every frame. We animate a background layer with `scaleX` (1 to 1.12 while live, the reference's ratio; 1 to 1.06 when calm) while the content stays still, and the bars use `scaleY` with `transform-origin: center`.
+2. **One low-rate timer, not CSS keyframes.** The first build used CSS keyframes, expecting them to be nearly free on the compositor. Measured in the app, they were not: in a transparent WebView2 window Chromium redraws at the display's full frame rate while any CSS animation runs, which cost about 15% of one core (stepped timing did not help). The loop now runs from one shared 15 fps timer (`src/lib/ticker.ts`) that writes a few transforms, so a frame is drawn only when something changed. Measured in the dev build: 0.2% of one core with no loop, about 7% with the breath running, against about 20% with CSS keyframes. Motion is used only for state changes.
+3. **The loop means something.** unslop forbids pulsing on things that are not live, so the dot pulses only while something is live. In idle that means charging below 100%; a laptop sitting plugged in at 100% is not live. When nothing is live, the dot is static at `--text-muted` and the bars rest at their lowest. The pill keeps a slower breath (3.2 s, ±6%) so the island still feels alive, which is the idle look you asked for.
+4. **Stops when it should.** The loop pauses when Windows "reduce animations" is on (`prefers-reduced-motion`), in battery saver, while a fullscreen app runs, and after 10 minutes with no input. A setting to turn it off is still to come (M5).
 
 Colors are mapped to tokens: `bg-zinc-950` becomes `--island`, `emerald-500` becomes `--live`, and `zinc-300` becomes `--text-2`.
 
@@ -271,3 +271,29 @@ notch/
 1. **Transition reference:** the link for the tab and item transition style did not come through. Send it and section 6 will be updated to match.
 2. **Hover or click to expand:** the plan defaults to hover with a 150 ms intent delay, with click available in settings.
 3. **Laptop with a notch or camera bump on top?** If so, the compact layout can leave a gap in the middle to wrap around it.
+
+---
+
+## 12. Progress
+
+| # | Milestone | Status |
+|---|---|---|
+| M0 | Project setup | Done. Tauri 2.13, React 19, Vite 8, Tailwind 4, Motion, Geist, lucide |
+| M1 | Island shell | Done. Placement, click-through with hover from Rust, the morph, idle loop, pause rules |
+| M2 | Now Playing | Built, not yet tested with a real player: SMTC session picking, artwork, controls, seek, live waveform from the output peak meter, art-tinted progress bar |
+| M3 | Volume, brightness, battery, Caps Lock | Volume, battery and Caps Lock done and tested. Brightness not started |
+| M4 | Tabs, Timer, Shelf, Clipboard | Tabs and Timer done (with split bubble and done alert). Shelf and Clipboard not started |
+| M5 | Fullscreen hide, settings, tray, autostart, notifications | Fullscreen hide, tray (Quit) and single instance done. Settings, autostart, notifications not started |
+| M6 | Polish and release | Not started |
+
+### Measured performance (release build, 12-core laptop, Dec 2026)
+
+| | Measured | Budget |
+|---|---|---|
+| CPU, idle loop off | 0.2% of one core | |
+| CPU, calm idle loop at 15 fps | 4.5 to 30% of one core across samples, usually 5 to 15% (about 0.4 to 1.3% of total CPU) | under 1% of total |
+| CPU, with CSS keyframes (first build, replaced) | about 20% of one core | |
+| Memory, private, all processes | about 266 MB, most of it WebView2 | under 100 MB |
+| Release executable | 3.7 MB | |
+
+The CPU budget is borderline and the memory budget was not realistic for WebView2, which alone takes 150 to 250 MB. Options to cut idle CPU further: run the calm breath only for a short time after each activity, or make it a setting.
