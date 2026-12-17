@@ -120,7 +120,7 @@ function toHsl(r: number, g: number, b: number): [number, number, number] {
 /** Props for a text field in the island. The island window never takes
  *  focus, so keys would go to the app behind it: while the field is in use
  *  the window takes the keyboard, and gives it back after. */
-export function useKeyboardField<T extends HTMLInputElement | HTMLTextAreaElement>() {
+export function useKeyboardField<T extends HTMLElement>() {
   const holding = useRef(false);
   const take = (el: T) => {
     if (holding.current) return;
@@ -135,7 +135,10 @@ export function useKeyboardField<T extends HTMLInputElement | HTMLTextAreaElemen
   const release = () => {
     if (!holding.current) return;
     holding.current = false;
-    useIsland.getState().set({ picking: false });
+    const s = useIsland.getState();
+    s.set({ picking: false });
+    // App search opened over the field and has the keyboard now.
+    if (s.palette) return;
     void commands.islandKeyboard(false);
   };
   // The panel can close while the field is in use.

@@ -1,4 +1,4 @@
-import { ChevronLeft, Palette, Settings } from "lucide-react";
+import { ChevronLeft, Palette, Search, Settings } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useLayoutEffect, useRef, useState, type ComponentType } from "react";
 import { timeOfDay } from "../lib/format";
@@ -83,6 +83,7 @@ export function Expanded({ onHeight }: { onHeight: (h: number) => void }) {
           <span className="pr-1 font-mono text-12 whitespace-nowrap text-fg-muted tabular">
             {timeOfDay(new Date(now))}
           </span>
+          {panel !== "settings" && <SearchButton />}
           {panel !== "settings" && <ThemeButton />}
           {panel !== "settings" && (
             <IconButton label="Settings" className="size-7" onClick={toggleSettings}>
@@ -106,6 +107,20 @@ export function Expanded({ onHeight }: { onHeight: (h: number) => void }) {
         </AnimatePresence>
       </div>
     </div>
+  );
+}
+
+/** App search, for when the shortcut is off or forgotten. */
+function SearchButton() {
+  const hotkey = useIsland((s) => s.settings.paletteHotkey);
+  return (
+    <IconButton
+      label={hotkey ? `Search apps (${hotkey})` : "Search apps"}
+      className="size-7"
+      onClick={() => commands.paletteOpen()}
+    >
+      <Search {...icon} />
+    </IconButton>
   );
 }
 

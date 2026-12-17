@@ -7,6 +7,8 @@ export const VIEWS = [
   "idle-recording",
   "media",
   "expanded",
+  "palette",
+  "launch",
   "home-empty",
   "notifications",
   "stats",
@@ -103,6 +105,13 @@ export function seedDemo() {
       break;
     case "expanded":
       s.set({ open: true, tab: "home" });
+      break;
+    case "palette":
+      s.set({ palette: true });
+      break;
+    case "launch":
+      s.set({ launch: { id: "spotify", name: "Spotify", switched: false } });
+      s.flash("launch", 1e9);
       break;
     case "home-empty":
       s.set({ open: true, tab: "home", media: null });

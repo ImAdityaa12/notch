@@ -17,7 +17,22 @@ import { Button, icon } from "../island/ui";
 import { commands } from "../lib/bridge";
 import { bytes, cn, duration } from "../lib/format";
 import { useIsland } from "../store/island";
+import { AppIcon } from "./Apps";
 import { BrightnessIcon, privacyLabel, VolumeIcon } from "./System";
+
+/** An app just brought up from app search, with its icon, for a moment. */
+export function LaunchOsd() {
+  const launch = useIsland((s) => s.launch);
+  if (!launch) return null;
+  return (
+    <div className="flex h-full items-center gap-2.5 px-3">
+      <AppIcon id={launch.id} name={launch.name} size={20} />
+      <span className="min-w-0 flex-1 truncate text-13 text-fg">
+        {launch.switched ? launch.name : `Opening ${launch.name}`}
+      </span>
+    </div>
+  );
+}
 
 function LevelOsd({ glyph, level }: { glyph: ReactNode; level: number }) {
   return (

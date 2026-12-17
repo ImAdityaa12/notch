@@ -122,6 +122,9 @@ export type Settings = {
   modules: Modules;
   /** App ids on the home panel. Null until the user picks: then defaults. */
   pinnedApps: string[] | null;
+  /** The shortcut that opens app search from anywhere ("Ctrl+K"); empty is
+   *  off. */
+  paletteHotkey: string;
   /** Where the user dragged the island; null is the top center. */
   position: { monitor: string; x: number; y: number } | null;
 };
@@ -144,11 +147,22 @@ export const defaultSettings: Settings = {
     privacy: true,
   },
   pinnedApps: null,
+  paletteHotkey: "Ctrl+K",
   position: null,
 };
 
 /** Short-lived views that replace the island's content for a moment. */
-export type TransientKind = "volume" | "brightness" | "charging" | "unplugged" | "caps" | "privacy";
+export type TransientKind =
+  | "volume"
+  | "brightness"
+  | "charging"
+  | "unplugged"
+  | "caps"
+  | "privacy"
+  | "launch";
+
+/** An app just started or brought to the front from app search. */
+export type Launch = { id: string; name: string; switched: boolean };
 
 /** Alerts carry what they need to show, since the thing they describe may
  *  be gone by the time they render (a notification, a finished download). */
@@ -203,11 +217,18 @@ type State = {
   wallpaper: Wallpaper | null;
   screenFrame: ScreenFrame | null;
   settings: Settings;
+  /** The search shortcut, and whether Windows let Notch have it. */
+  hotkey: { key: string; ok: boolean } | null;
 
   hover: boolean;
   open: boolean;
   /** What the open panel shows: the tabs, or settings. */
   panel: "tabs" | "settings";
+  /** App search is up. It has the keyboard while it is. */
+  palette: boolean;
+  launch: Launch | null;
+  /** Settings is waiting for a new search shortcut. */
+  recordingHotkey: boolean;
   /** Files are being dragged over the island. */
   dragOver: boolean;
   /** A file dialog opened from the island is up, or a text field in it is
@@ -258,10 +279,14 @@ export const useIsland = create<State & Actions>()((set, get) => ({
   wallpaper: null,
   screenFrame: null,
   settings: defaultSettings,
+  hotkey: null,
 
   hover: false,
   open: false,
   panel: "tabs",
+  palette: false,
+  launch: null,
+  recordingHotkey: false,
   dragOver: false,
   picking: false,
   moving: false,
@@ -320,7 +345,7 @@ export const useIsland = create<State & Actions>()((set, get) => ({
 
 export type Persistent = "media" | "download" | "timer";
 
-export type ViewKind = "idle" | "expanded" | "alert" | TransientKind | Persistent;
+export type ViewKind = "idle" | "expanded" | "palette" | "alert" | TransientKind | Persistent;
 
 export type View = { kind: ViewKind; bubble: Persistent | null };
 
@@ -334,11 +359,13 @@ export function persistent(s: State): Persistent[] {
   return out;
 }
 
-/** Highest priority wins: alerts, the open panel, transient OSDs, persistent
+/** Highest priority wins: app search (the user asked for it and is typing),
+ *  alerts, the open panel, transient OSDs, persistent
  *  activities, idle. Alerts come first so hovering one does not cover it;
  *  clicking it dismisses it and reveals the panel. Two persistent activities
  *  share the island (split). */
 export function pickView(s: State): View {
+  if (s.palette) return { kind: "palette", bubble: null };
   if (s.alert) return { kind: "alert", bubble: null };
   if (s.open) return { kind: "expanded", bubble: null };
   if (s.transient) return { kind: s.transient.kind, bubble: null };

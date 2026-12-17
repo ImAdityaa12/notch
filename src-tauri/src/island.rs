@@ -84,10 +84,16 @@ pub fn set_hidden(app: &AppHandle, why: Hide, on: bool) {
             let _ = win.show();
         }
     }
+    // The search shortcut is let go while the island is hidden.
+    crate::hotkey::refresh();
 }
 
 pub fn is_paused(app: &AppHandle) -> bool {
     app.state::<IslandState>().paused.load(Ordering::Relaxed)
+}
+
+pub fn is_hidden(app: &AppHandle) -> bool {
+    app.try_state::<IslandState>().is_some_and(|s| s.hidden.load(Ordering::Relaxed))
 }
 
 /// The UI reports where the pill is, in CSS pixels relative to the window.
@@ -285,9 +291,35 @@ pub fn island_memory(app: AppHandle, low: bool) {
 /// The island never takes focus, so it cannot steal it from the app in use.
 /// A text field in it needs the keyboard, though: while one is focused the
 /// window becomes focusable and takes focus, and afterwards it gives focus
-/// back to the window that had it.
+/// back to the window that had it. With `restore` off (an app was just
+/// started or brought up from the island) focus is left to that app.
 #[tauri::command]
-pub fn island_keyboard(app: AppHandle, state: State<IslandState>, on: bool) {
+pub fn island_keyboard(app: AppHandle, on: bool, restore: Option<bool>) {
+    if on {
+        take_keyboard(&app);
+    } else {
+        release_keyboard(&app, restore.unwrap_or(true));
+    }
+}
+
+/// Make the island the window in front, remembering which one was. Also
+/// called for the search shortcut, which lets this process take focus.
+pub fn take_keyboard(app: &AppHandle) {
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    let Some(win) = app.get_webview_window(LABEL) else {
+        return;
+    };
+    let state = app.state::<IslandState>();
+    let mine = win.hwnd().ok().map(|h| h.0 as isize);
+    let fg = unsafe { GetForegroundWindow() }.0 as isize;
+    if Some(fg) != mine {
+        *state.before_typing.lock().unwrap() = (fg != 0).then_some(fg);
+    }
+    let _ = win.set_focusable(true);
+    let _ = win.set_focus();
+}
+
+fn release_keyboard(app: &AppHandle, restore: bool) {
     use windows::Win32::{
         Foundation::HWND,
         UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow},
@@ -295,25 +327,16 @@ pub fn island_keyboard(app: AppHandle, state: State<IslandState>, on: bool) {
     let Some(win) = app.get_webview_window(LABEL) else {
         return;
     };
+    let state = app.state::<IslandState>();
     let mine = win.hwnd().ok().map(|h| h.0 as isize);
     let fg = unsafe { GetForegroundWindow() }.0 as isize;
-    let mut before = state.before_typing.lock().unwrap();
-    if on {
-        if Some(fg) != mine {
-            *before = (fg != 0).then_some(fg);
-        }
-        let _ = win.set_focusable(true);
-        let _ = win.set_focus();
-    } else {
-        let _ = win.set_focusable(false);
-        // Only when the island still has focus: a click into another app
-        // already moved it there.
-        if let Some(prev) = before.take() {
-            if Some(fg) == mine {
-                unsafe {
-                    let _ = SetForegroundWindow(HWND(prev as _));
-                }
-            }
+    let _ = win.set_focusable(false);
+    // Only when the island still has focus: a click into another app
+    // already moved it there.
+    let prev = state.before_typing.lock().unwrap().take();
+    if let Some(prev) = prev.filter(|_| restore && Some(fg) == mine) {
+        unsafe {
+            let _ = SetForegroundWindow(HWND(prev as _));
         }
     }
 }

@@ -42,3 +42,31 @@ export const bubble: Variants = {
   hidden: { opacity: 0, scale: 0.6, x: -24 },
   shown: { opacity: 1, scale: 1, x: 0 },
 };
+
+/* App search, after emiralbayrak038's Command Palette on 21st.dev
+   (https://21st.dev/@emiralbayrak038/components/command-palette). */
+
+/** The highlight sliding between results. */
+export const hop: Transition = { type: "spring", stiffness: 520, damping: 40 };
+
+/** Search arriving inside the island: a short rise on a firm spring. */
+export const rise: Variants = {
+  hidden: { opacity: 0, y: 6, scale: 0.98 },
+  shown: { opacity: 1, y: 0, scale: 1, transition: { type: "spring", stiffness: 420, damping: 32 } },
+};
+
+/** Results stepping in from the left the first time the list paints
+ *  (vovalopuh13's palette), at most eight steps deep. */
+export const stagger = (i: number): Transition => ({
+  type: "spring",
+  stiffness: 400,
+  damping: 28,
+  delay: Math.min(i, 8) * 0.02,
+});
+
+/** The preview swapping to another app. */
+export const preview: Variants = {
+  enter: { opacity: 0, y: 10, filter: "blur(4px)" },
+  center: { opacity: 1, y: 0, filter: "blur(0px)", transition: { duration: 0.2, ease } },
+  exit: { opacity: 0, y: -6, filter: "blur(2px)", transition: { duration: 0.12, ease } },
+};

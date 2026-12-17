@@ -1,8 +1,9 @@
 // Settings, inside the open island. Saved by Rust as JSON in the app's
 // config folder; "Start with Windows" is the current user's Run key.
 import { useEffect, useState, type ReactNode } from "react";
-import { Chip, Toggle } from "../island/ui";
+import { Chip, Shortcut, Toggle } from "../island/ui";
 import { commands } from "../lib/bridge";
+import { cn } from "../lib/format";
 import { useKeyboardField } from "../lib/hooks";
 import { pickIdleMedia, setIdleMedia, useIdleMedia } from "../lib/idleMedia";
 import { THEMES, useIsland, type IdleText, type Modules } from "../store/island";
@@ -29,7 +30,9 @@ const MODULES: [keyof Modules, string][] = [
 export function SettingsPanel() {
   const settings = useIsland((s) => s.settings);
   const access = useIsland((s) => s.notificationAccess);
+  const hotkey = useIsland((s) => s.hotkey);
   const { modules } = settings;
+  const taken = !!hotkey && !hotkey.ok && hotkey.key === settings.paletteHotkey && !!hotkey.key;
 
   return (
     <div className="flex flex-col gap-1">
@@ -98,6 +101,14 @@ export function SettingsPanel() {
         <Row label="Your text">
           <IdleTextInput value={settings.idleCustom} />
         </Row>
+      )}
+      <Row label="Search apps">
+        <HotkeyField value={settings.paletteHotkey} />
+      </Row>
+      {taken && (
+        <p className="-mt-1 mb-1 text-right text-12 text-fg-muted">
+          Another app already uses {settings.paletteHotkey}. Pick another
+        </p>
       )}
       <Row label="Start with Windows">
         <Toggle
@@ -179,6 +190,104 @@ function IdleTextInput({ value }: { value: string }) {
       }}
       className="h-7 w-44 rounded-lg bg-raised-2 px-2.5 text-13 text-fg outline-none placeholder:text-fg-muted focus:bg-raised-3"
     />
+  );
+}
+
+const DEFAULT_HOTKEY = "Ctrl+K";
+
+/** A key's name from KeyboardEvent.code, as Rust reads it back. Null for
+ *  modifiers and keys a shortcut cannot use. */
+function keyName(code: string): string | null {
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+  if (/^Digit\d$/.test(code)) return code.slice(5);
+  if (/^F([1-9]|1\d|2[0-4])$/.test(code)) return code;
+  const named: Record<string, string> = {
+    Space: "Space",
+    Backquote: "`",
+    Minus: "-",
+    Equal: "=",
+    BracketLeft: "[",
+    BracketRight: "]",
+    Backslash: "\\",
+    Semicolon: ";",
+    Quote: "'",
+    Comma: ",",
+    Period: ".",
+    Slash: "/",
+  };
+  return named[code] ?? null;
+}
+
+/** Click, then press the new shortcut. Esc keeps the old one, Backspace
+ *  turns it off. A letter alone is refused: it would take that key from
+ *  every app. */
+function HotkeyField({ value }: { value: string }) {
+  const recording = useIsland((s) => s.recordingHotkey);
+  const set = useIsland((s) => s.set);
+  const [hint, setHint] = useState<string | null>(null);
+  const keyboard = useKeyboardField<HTMLButtonElement>();
+  const stop = () => {
+    set({ recordingHotkey: false });
+    setHint(null);
+  };
+  useEffect(() => () => useIsland.getState().set({ recordingHotkey: false }), []);
+  const save = (combo: string) => {
+    commands.setSettings({ paletteHotkey: combo });
+    stop();
+  };
+  return (
+    <div className="flex items-center gap-1">
+      <button
+        type="button"
+        aria-label={recording ? "Press the new shortcut" : `Search shortcut: ${value || "off"}. Click to change`}
+        onPointerDown={keyboard.onPointerDown}
+        onFocus={keyboard.onFocus}
+        onBlur={(e) => {
+          stop();
+          keyboard.onBlur(e);
+        }}
+        onClick={() => {
+          set({ recordingHotkey: true });
+          setHint(null);
+        }}
+        onKeyDown={(e) => {
+          if (!recording) return;
+          e.preventDefault();
+          if (e.key === "Escape") return stop();
+          if (e.key === "Backspace" || e.key === "Delete") return save("");
+          const name = keyName(e.code);
+          if (!name) return;
+          const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Win"].filter(
+            (m): m is string => !!m,
+          );
+          // Function keys may stand alone.
+          if (!mods.length && !/^F\d+$/.test(name)) return setHint("Add Ctrl, Alt or Shift");
+          save([...mods, name].join("+"));
+        }}
+        className={cn(
+          "flex h-7 items-center rounded-lg px-1.5 text-13 text-fg-2 transition-[background-color,scale] duration-150 ease-out active:scale-[0.97]",
+          recording ? "bg-raised-2 shadow-[inset_0_0_0_1px_var(--color-hairline)]" : "hover:bg-raised",
+        )}
+      >
+        {recording ? (
+          <span className="px-1.5 text-fg">{hint ?? "Press keys"}</span>
+        ) : value ? (
+          <Shortcut combo={value} />
+        ) : (
+          <span className="px-1.5">Off</span>
+        )}
+      </button>
+      {!recording && value !== DEFAULT_HOTKEY && (
+        <Chip selected={false} onClick={() => save(DEFAULT_HOTKEY)}>
+          Reset
+        </Chip>
+      )}
+      {!recording && value === DEFAULT_HOTKEY && (
+        <Chip selected={false} onClick={() => save("")}>
+          Turn off
+        </Chip>
+      )}
+    </div>
   );
 }
 

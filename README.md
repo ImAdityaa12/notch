@@ -19,6 +19,7 @@ See [PLAN.md](PLAN.md) for the design direction, states, animations, features an
 - **Microphone and camera:** a short view when an app starts using either, and a row in the System tab naming the apps.
 - **Bluetooth audio:** an alert when headphones or speakers connect or disconnect, with battery level when Windows reports it.
 - **Notifications:** new Windows notifications appear as an alert. Windows may require the packaged (MSIX) build for this; if it refuses access, settings says so.
+- **App search:** press Ctrl+K anywhere and the island turns into a search box over every app in the Start menu. Type a few letters or the initials ("vsc"), then Enter: an app that is already open comes to the front, any other starts. Ctrl+Enter starts a new window. Recent and open apps are listed first, and a pane on the right shows the chosen app. Change or turn off the shortcut in settings; it is let go while the island is hidden, so fullscreen apps keep their keys.
 - **Split:** two activities at once (music and a timer, say) share the island, the second in a small bubble.
 - **Settings:** gear icon in the open island, or Settings in the tray menu. Hover or click to open, idle animation, start with Windows, and which modules show.
 - Hides while a fullscreen game, video or presentation runs. Tray icon with Settings, Pause and Quit. Only one copy runs at a time; launching it again opens settings.
@@ -35,7 +36,7 @@ pnpm app:build    # build an installer
 
 ### Preview the design in a browser
 
-`pnpm dev`, then open `http://localhost:1420/?view=media` with sample data. The views are listed in `src/lib/demo.ts`: `idle`, `idle-recording`, `media`, `expanded`, `system`, `timer-panel`, `timer`, `split`, `shelf`, `shelf-empty`, `clipboard`, `settings`, `download`, `volume`, `brightness`, `charging`, `caps`, `privacy`, `alert`, `notification`, `download-done` and `device`.
+`pnpm dev`, then open `http://localhost:1420/?view=media` with sample data. The views are listed in `src/lib/demo.ts`: `idle`, `idle-recording`, `media`, `expanded`, `palette`, `launch`, `system`, `timer-panel`, `timer`, `split`, `shelf`, `shelf-empty`, `clipboard`, `settings`, `download`, `volume`, `brightness`, `charging`, `caps`, `privacy`, `alert`, `notification`, `download-done` and `device`.
 
 ## Structure
 
@@ -44,6 +45,7 @@ src-tauri/src/
   island.rs                window placement, click-through, hover, pause and fullscreen hiding
   bus.rs                   events to the UI, with a snapshot for late listeners
   settings.rs              settings file and the Windows Run key for autostart
+  hotkey.rs                the global app search shortcut (RegisterHotKey)
   shelf.rs                 file shelf: drops, saved list, native drag out
   sources/media.rs         Windows media sessions (SMTC)
   sources/audio.rs         volume, mute, output peak level
@@ -63,4 +65,5 @@ src/
 ## Credits
 
 - Idle animation after the [Dynamic Island Loader](https://21st.dev/@su2491251/components/dynamic-island) by su2491251.
+- App search after the command palettes by [aloksivastava1025](https://21st.dev/@aloksivastava1025/components/pixel-perfect-command-palette) (structure and keyboard), [emiralbayrak038](https://21st.dev/@emiralbayrak038/components/command-palette) (motion and matching) and [vovalopuh13](https://21st.dev/@vovalopuh13/components/command-palette) (the preview pane).
 - Design rules from [unslop](https://github.com/heydamir/unslop) by Damir Sokolovsky.

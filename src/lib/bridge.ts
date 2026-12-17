@@ -43,9 +43,10 @@ export const commands = {
   /** WebView2 trims its memory while low; normal while the island is open. */
   islandMemory: (low: boolean) => call("island_memory", { low }),
   /** Let the island take the keyboard (a text field is in use), or give it
-   *  back to the app that had it. */
-  islandKeyboard: (on: boolean) =>
-    inApp ? invoke("island_keyboard", { on }).catch(() => {}) : Promise.resolve(),
+   *  back to the app that had it. With `restore` off, focus stays with
+   *  whatever the island just brought up. */
+  islandKeyboard: (on: boolean, restore = true) =>
+    inApp ? invoke("island_keyboard", { on, restore }).catch(() => {}) : Promise.resolve(),
 
   setSettings: (patch: DeepPartial<Settings>) => {
     // Show the change at once; Rust publishes the saved result.
@@ -102,19 +103,64 @@ export const commands = {
     if (inApp) invoke("app_activate", { id, toggle }).catch(() => call("app_launch", { id }));
   },
   appsRefresh: () => call("apps_refresh"),
+
+  /** Open app search. It takes the keyboard once it shows. */
+  paletteOpen: () => {
+    const s = useIsland.getState();
+    if (s.palette) return;
+    s.set({ palette: true, alert: null });
+    // Catch apps installed since the list was read.
+    if (Date.now() - appsReadAt > APPS_STALE) {
+      appsReadAt = Date.now();
+      commands.appsRefresh();
+    }
+  },
+  /** Close app search. `restore` gives focus back to the app that had it;
+   *  `collapse` closes the island too, not just the search. */
+  paletteClose: (restore = true, collapse = false) => {
+    const s = useIsland.getState();
+    if (!s.palette) return;
+    s.set(collapse ? { palette: false, open: false } : { palette: false });
+    void commands.islandKeyboard(false, restore);
+  },
+  /** Bring an app up from search: its window when it has one, else start
+   *  it. `fresh` always starts a new copy. Focus goes to the app, not back. */
+  paletteRun: (app: AppEntry, fresh: boolean, running: boolean) => {
+    const s = useIsland.getState();
+    const switched = running && !fresh;
+    s.set({ palette: false, open: false, launch: { id: app.id, name: app.name, switched } });
+    s.flash("launch", switched ? 1100 : 1800);
+    if (!inApp) return;
+    const done = () => void commands.islandKeyboard(false, false);
+    (fresh
+      ? invoke("app_launch", { id: app.id })
+      : invoke("app_activate", { id: app.id, toggle: false })
+    ).then(done, done);
+  },
 };
 
+/** When the app list was last read; Rust reads it once at startup. */
+let appsReadAt = Date.now();
+const APPS_STALE = 2 * 60_000;
+
 /** Keep `running` up to date for these app ids while the returned function
- *  is not called. */
-export function watchRunning(ids: string[]) {
+ *  is not called. With `onChange`, report to it instead of the store. */
+export function watchRunning(ids: string[], onChange?: (running: string[]) => void) {
   if (!inApp || ids.length === 0) return () => {};
   let live = true;
+  let last = "";
   const check = () =>
     invoke<string[]>("apps_running", { ids })
       .then((running) => {
         if (!live) return;
+        const key = running.join("|");
+        if (onChange) {
+          if (key !== last) onChange(running);
+          last = key;
+          return;
+        }
         const s = useIsland.getState();
-        if (running.join("|") !== s.running.join("|")) s.set({ running });
+        if (key !== s.running.join("|")) s.set({ running });
       })
       .catch(() => {});
   check();
@@ -257,6 +303,7 @@ const handlers: Handlers = {
     } else s.set({ notifications: list });
   },
   "apps://list": (p) => store().set({ apps: p as AppEntry[] }),
+  "palette://hotkey-status": (p) => store().set({ hotkey: p as { key: string; ok: boolean } }),
   "stats://snapshot": (p) => store().set({ stats: p as Stats }),
   "glass://wallpaper": (p) => store().set({ wallpaper: p as Wallpaper }),
   "glass://frame": (p) => store().set({ screenFrame: p as ScreenFrame }),
@@ -272,6 +319,15 @@ type DeviceChange = { id: string; name: string; connected: boolean };
 const events: Record<string, (payload: never) => void> = {
   "island://hover": (on: boolean) => store().set({ hover: on }),
   "island://dragging": (on: boolean) => store().set({ moving: on }),
+
+  // The search shortcut: Rust has already given the island the keyboard.
+  "palette://hotkey": () => {
+    // Pressed while settings records a new one: it is the current shortcut
+    // (Windows keeps it from the page), so keep it.
+    if (store().recordingHotkey) return store().set({ recordingHotkey: false });
+    if (store().palette) commands.paletteClose(true, true);
+    else commands.paletteOpen();
+  },
 
   // Opened from the tray or a second launch.
   "island://settings": () => store().set({ open: true, panel: "settings", alert: null }),
