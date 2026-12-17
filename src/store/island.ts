@@ -59,7 +59,11 @@ export type Gpu = { name: string; usage: number; temp: number | null; memUsed: n
 export type Proc = { name: string; path: string | null; count: number; cpu: number; ram: number; gpu: number };
 /** The desktop picture of the island's monitor. */
 export type Wallpaper = {
+  /** A small copy of the picture (at most 768 px on its longest side). */
   src: string | null;
+  /** The original picture's pixel size. */
+  w: number;
+  h: number;
   fit: "cover" | "contain" | "stretch" | "center" | "tile";
   color: string;
 };

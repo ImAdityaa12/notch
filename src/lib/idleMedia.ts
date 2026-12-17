@@ -129,18 +129,19 @@ export type Frames = {
   total: number;
 };
 
-/** Frames wider than this are scaled down: the island is at most 456 CSS px
- *  wide and the picture sits under a tint, so more detail is wasted memory. */
-const MAX_WIDTH = 360;
 /** Most memory the decoded frames may take. A long GIF that would need more
  *  is kept at a lower frame rate rather than cut short. */
-const BUDGET_BYTES = 96 * 1024 * 1024;
+const BUDGET_BYTES = 24 * 1024 * 1024;
 /** A stop for broken files that claim endless frames. */
 const MAX_SOURCE_FRAMES = 20_000;
 
-/** Decodes `blob` into frames at its own shape, at most MAX_WIDTH px wide.
- *  Null while decoding or on failure. */
-export function useFrames(blob: Blob | null) {
+/** Where the frames show, in device pixels. */
+export type View = { w: number; h: number };
+
+/** Decodes `blob` into frames cut to the shape of `view` (as CSS cover
+ *  would show them) and no bigger than it. Null while decoding or on
+ *  failure. */
+export function useFrames(blob: Blob | null, view: View) {
   const [frames, setFrames] = useState<Frames | null>(null);
 
   useEffect(() => {
@@ -148,7 +149,7 @@ export function useFrames(blob: Blob | null) {
     if (!blob) return;
     const job = { cancelled: false };
     let done: Frames | null = null;
-    decodeFrames(blob, job)
+    decodeFrames(blob, view, job)
       .then((f) => {
         if (job.cancelled) f.bitmaps.forEach((b) => b.close());
         else setFrames((done = f));
@@ -158,27 +159,45 @@ export function useFrames(blob: Blob | null) {
       job.cancelled = true;
       done?.bitmaps.forEach((b) => b.close());
     };
-  }, [blob]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [blob, view.w, view.h]);
 
   return frames;
 }
 
-const fit = (iw: number, ih: number) => {
-  const w = Math.min(MAX_WIDTH, iw);
-  return { w: Math.round(w), h: Math.round((w * ih) / iw) };
-};
+/** The middle of the picture that cover would show in `view`, and the
+ *  size to keep it at: the view's size, or the crop's if that is smaller. */
+function fit(iw: number, ih: number, view: View) {
+  const aspect = view.w / view.h;
+  const sw = Math.min(iw, ih * aspect);
+  const sh = sw / aspect;
+  const w = Math.max(1, Math.round(Math.min(view.w, sw)));
+  return {
+    crop: { x: (iw - sw) / 2, y: (ih - sh) / 2, w: sw, h: sh },
+    box: { w, h: Math.max(1, Math.round(w / aspect)) },
+  };
+}
 
 /** The idle ticker draws IDLE_FPS frames a second, so source frames shorter
  *  than one tick would never show: only the first frame in each tick's slot
  *  is kept, and it lasts until the next kept one. When the kept frames would
  *  pass the memory budget, every other one goes and the slot doubles, so the
  *  whole GIF always plays, just less smoothly if it is very long. */
-export async function decodeFrames(blob: Blob, job = { cancelled: false }): Promise<Frames> {
+export async function decodeFrames(
+  blob: Blob,
+  view: View,
+  job = { cancelled: false },
+): Promise<Frames> {
   let kept: { bmp: ImageBitmap; start: number; end: number }[] = [];
   let total = 0;
   let box = { w: 1, h: 1 };
+  let crop = { x: 0, y: 0, w: 1, h: 1 };
   const bitmap = (src: ImageBitmapSource) =>
-    createImageBitmap(src, { resizeWidth: box.w, resizeHeight: box.h, resizeQuality: "high" });
+    createImageBitmap(src, crop.x, crop.y, crop.w, crop.h, {
+      resizeWidth: box.w,
+      resizeHeight: box.h,
+      resizeQuality: "high",
+    });
 
   try {
     if ("ImageDecoder" in window && (await ImageDecoder.isTypeSupported(blob.type))) {
@@ -194,7 +213,7 @@ export async function decodeFrames(blob: Blob, job = { cancelled: false }): Prom
         for (let i = 0; i < count && !job.cancelled; i++) {
           const { image } = await decoder.decode({ frameIndex: i });
           if (i === 0) {
-            box = fit(image.displayWidth, image.displayHeight);
+            ({ box, crop } = fit(image.displayWidth, image.displayHeight, view));
             maxKept = Math.max(2, Math.floor(BUDGET_BYTES / (box.w * box.h * 4)));
           }
           const start = total;
@@ -224,7 +243,7 @@ export async function decodeFrames(blob: Blob, job = { cancelled: false }): Prom
     } else {
       // No decoder for this type: show it as a still picture.
       const first = await createImageBitmap(blob);
-      box = fit(first.width, first.height);
+      ({ box, crop } = fit(first.width, first.height, view));
       kept.push({ bmp: await bitmap(first), start: 0, end: 1 });
       first.close();
       total = 1;

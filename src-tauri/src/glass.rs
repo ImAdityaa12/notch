@@ -22,9 +22,18 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 use windows::{
-    core::{PCWSTR, PWSTR},
+    core::{HSTRING, PCWSTR, PWSTR},
     Win32::{
-        System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_APARTMENTTHREADED},
+        Foundation::GENERIC_READ,
+        Graphics::Imaging::{
+            CLSID_WICImagingFactory, GUID_WICPixelFormat24bppRGB, IWICImagingFactory, IWICPalette,
+            WICBitmapDitherTypeNone, WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom,
+            WICDecodeMetadataCacheOnDemand,
+        },
+        System::Com::{
+            CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, CLSCTX_INPROC_SERVER,
+            COINIT_APARTMENTTHREADED,
+        },
         UI::Shell::{DesktopWallpaper, IDesktopWallpaper, DWPOS_CENTER, DWPOS_FIT, DWPOS_STRETCH, DWPOS_TILE},
     },
 };
@@ -35,7 +44,11 @@ use crate::{bus, island::LABEL};
 /// nothing nudges sooner.
 const POLL: Duration = Duration::from_secs(4);
 /// Larger pictures are skipped: the island falls back to the desktop colour.
-const MAX_BYTES: u64 = 16 << 20;
+const MAX_BYTES: u64 = 64 << 20;
+/// Longest side of the picture sent to the UI. It is drawn into a texture a
+/// quarter of the monitor's size and blurred, so a 4K original would only
+/// cost memory: tens of MB as a data URL and again decoded in the webview.
+const SEND_MAX: u32 = 768;
 
 /// Where the window sits on its monitor, in CSS pixels.
 #[derive(Serialize, PartialEq, Clone, Copy)]
@@ -48,8 +61,13 @@ struct Frame {
 
 #[derive(Serialize)]
 struct Wallpaper {
-    /// The picture as a data URL, or none for a solid colour desktop.
+    /// The picture as a small PNG data URL, or none for a solid colour
+    /// desktop.
     src: Option<String>,
+    /// The original picture's pixel size, for center and tile, which show
+    /// it at that size.
+    w: u32,
+    h: u32,
     /// cover, contain, stretch, center or tile.
     fit: &'static str,
     /// The desktop colour, shown around a fitted or centred picture.
@@ -90,9 +108,11 @@ pub fn start(app: &AppHandle) {
                 let key = (path.clone(), modified, fit, color);
                 if last_key.as_ref() != Some(&key) {
                     last_key = Some(key);
-                    let src = path.as_deref().and_then(data_url);
+                    let pic = path.as_deref().and_then(picture);
+                    let (w, h) = pic.as_ref().map_or((0, 0), |p| (p.w, p.h));
+                    let src = pic.map(|p| p.src);
                     let color = format!("#{:02x}{:02x}{:02x}", color & 0xff, (color >> 8) & 0xff, (color >> 16) & 0xff);
-                    bus::publish(&app, "glass://wallpaper", &Wallpaper { src, fit, color });
+                    bus::publish(&app, "glass://wallpaper", &Wallpaper { src, w, h, fit, color });
                 }
             }
             match rx.recv_timeout(POLL) {
@@ -174,17 +194,59 @@ fn take(s: PWSTR) -> Option<String> {
     }
 }
 
-fn data_url(path: &Path) -> Option<String> {
+struct Picture {
+    src: String,
+    w: u32,
+    h: u32,
+}
+
+/// The wallpaper scaled down to SEND_MAX on its longest side, as a PNG data
+/// URL, with its original size. Windows' own decoders read it, so any
+/// format the desktop can show works (JPEG, PNG, BMP, WebP, HEIF...).
+fn picture(path: &Path) -> Option<Picture> {
     if path.metadata().ok()?.len() > MAX_BYTES {
         return None;
     }
-    let bytes = std::fs::read(path).ok()?;
-    // The webview decodes by content; this only names the common cases.
-    let mime = match bytes.get(..4)? {
-        [0x89, b'P', b'N', b'G'] => "image/png",
-        [b'B', b'M', ..] => "image/bmp",
-        [b'R', b'I', b'F', b'F'] => "image/webp",
-        _ => "image/jpeg",
-    };
-    Some(format!("data:{mime};base64,{}", STANDARD.encode(&bytes)))
+    unsafe {
+        let wic: IWICImagingFactory =
+            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+        let decoder = wic
+            .CreateDecoderFromFilename(&HSTRING::from(path), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)
+            .ok()?;
+        let frame = decoder.GetFrame(0).ok()?;
+        let (mut w, mut h) = (0u32, 0u32);
+        frame.GetSize(&mut w, &mut h).ok()?;
+        if w == 0 || h == 0 {
+            return None;
+        }
+        let s = (SEND_MAX as f64 / w.max(h) as f64).min(1.0);
+        let tw = ((w as f64 * s).round() as u32).max(1);
+        let th = ((h as f64 * s).round() as u32).max(1);
+        let scaler = wic.CreateBitmapScaler().ok()?;
+        scaler.Initialize(&frame, tw, th, WICBitmapInterpolationModeFant).ok()?;
+        let rgb = wic.CreateFormatConverter().ok()?;
+        rgb.Initialize(
+            &scaler,
+            &GUID_WICPixelFormat24bppRGB,
+            WICBitmapDitherTypeNone,
+            None::<&IWICPalette>,
+            0.0,
+            WICBitmapPaletteTypeCustom,
+        )
+        .ok()?;
+        let stride = tw * 3;
+        let mut px = vec![0u8; (stride * th) as usize];
+        rgb.CopyPixels(std::ptr::null(), stride, &mut px).ok()?;
+
+        let mut buf = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut buf, tw, th);
+            enc.set_color(png::ColorType::Rgb);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.set_compression(png::Compression::Fast);
+            let mut writer = enc.write_header().ok()?;
+            writer.write_image_data(&px).ok()?;
+        }
+        Some(Picture { src: format!("data:image/png;base64,{}", STANDARD.encode(&buf)), w, h })
+    }
 }

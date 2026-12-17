@@ -40,6 +40,8 @@ export const commands = {
   setHitRect: (x: number, y: number, w: number, h: number) =>
     call("set_hit_rect", { x, y, w, h }),
   dragIsland: () => call("island_drag"),
+  /** WebView2 trims its memory while low; normal while the island is open. */
+  islandMemory: (low: boolean) => call("island_memory", { low }),
   /** Let the island take the keyboard (a text field is in use), or give it
    *  back to the app that had it. */
   islandKeyboard: (on: boolean) =>
