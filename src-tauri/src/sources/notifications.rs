@@ -34,6 +34,8 @@ const KEEP: usize = 40;
 struct Notice {
     id: u32,
     app: String,
+    /// The sending app's AppUserModelID, to match it to a quick app.
+    app_id: Option<String>,
     title: String,
     body: String,
     at_ms: f64,
@@ -129,9 +131,9 @@ fn read(
     let info = n.AppInfo().ok()?;
     let display = info.DisplayInfo().ok()?;
     let app = display.DisplayName().ok()?.to_string();
-    let key = info.AppUserModelId().map(|s| s.to_string()).unwrap_or_else(|_| app.clone());
+    let app_id = info.AppUserModelId().ok().map(|s| s.to_string()).filter(|s| !s.is_empty());
     let icon = logos
-        .entry(key)
+        .entry(app_id.clone().unwrap_or_else(|| app.clone()))
         .or_insert_with(|| {
             display
                 .GetLogo(Size { Width: 64.0, Height: 64.0 })
@@ -153,7 +155,7 @@ fn read(
         .CreationTime()
         .map(|t| (t.UniversalTime - 116_444_736_000_000_000) as f64 / 10_000.0)
         .unwrap_or(0.0);
-    Some(Notice { id, app, title, body, at_ms, icon })
+    Some(Notice { id, app, app_id, title, body, at_ms, icon })
 }
 
 /// Remove one notification from the Windows notification center too.

@@ -55,6 +55,9 @@ pub struct IslandState {
     fullscreen: AtomicBool,
     /// The user is dragging the island to a new place.
     dragging: AtomicBool,
+    /// The window that was in front before a text field took the keyboard,
+    /// to give focus back to.
+    before_typing: Mutex<Option<isize>>,
 }
 
 pub enum Hide {
@@ -103,6 +106,7 @@ pub fn setup(app: &mut tauri::App) -> tauri::Result<()> {
         paused: AtomicBool::new(false),
         fullscreen: AtomicBool::new(false),
         dragging: AtomicBool::new(false),
+        before_typing: Mutex::new(None),
     });
     let win = app
         .get_webview_window(LABEL)
@@ -250,6 +254,42 @@ fn finish_drag(app: &AppHandle, win: &WebviewWindow) {
 pub fn reset_position(app: &AppHandle) {
     settings::set_position(app, None);
     reposition(app);
+}
+
+/// The island never takes focus, so it cannot steal it from the app in use.
+/// A text field in it needs the keyboard, though: while one is focused the
+/// window becomes focusable and takes focus, and afterwards it gives focus
+/// back to the window that had it.
+#[tauri::command]
+pub fn island_keyboard(app: AppHandle, state: State<IslandState>, on: bool) {
+    use windows::Win32::{
+        Foundation::HWND,
+        UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow},
+    };
+    let Some(win) = app.get_webview_window(LABEL) else {
+        return;
+    };
+    let mine = win.hwnd().ok().map(|h| h.0 as isize);
+    let fg = unsafe { GetForegroundWindow() }.0 as isize;
+    let mut before = state.before_typing.lock().unwrap();
+    if on {
+        if Some(fg) != mine {
+            *before = (fg != 0).then_some(fg);
+        }
+        let _ = win.set_focusable(true);
+        let _ = win.set_focus();
+    } else {
+        let _ = win.set_focusable(false);
+        // Only when the island still has focus: a click into another app
+        // already moved it there.
+        if let Some(prev) = before.take() {
+            if Some(fg) == mine {
+                unsafe {
+                    let _ = SetForegroundWindow(HWND(prev as _));
+                }
+            }
+        }
+    }
 }
 
 #[cfg(windows)]

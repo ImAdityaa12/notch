@@ -89,6 +89,7 @@ export function seedDemo() {
       { id: "settings", name: "Settings" },
       { id: "calc", name: "Calculator" },
     ],
+    running: ["chrome", "code", "explorer"],
     notifications: [
       { id: 3, app: "Slack", title: "Mira Okafor", body: "Pushed the new build, can you check the tray menu?", atMs: now - 60_000, icon: null },
       { id: 2, app: "Google Chrome", title: "Calendar", body: "Design review in 15 minutes", atMs: now - 14 * 60_000, icon: null },

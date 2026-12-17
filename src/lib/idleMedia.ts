@@ -5,9 +5,11 @@
 // A plain <img> would play the GIF at full rate forever, and in a transparent
 // WebView2 window that recomposites the whole window every frame. Instead the
 // frames are decoded once, at the small size the pill shows them, and the
-// idle ticker draws them (15 fps, paused with the other idle motion).
+// idle ticker draws them (15 fps, paused with the other idle motion). Long
+// GIFs play in full, at a lower frame rate if memory runs short.
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useIsland } from "../store/island";
+import { IDLE_FPS } from "./ticker";
 
 const DB = "notch";
 const STORE = "files";
@@ -127,10 +129,14 @@ export type Frames = {
   total: number;
 };
 
-const MAX_FRAMES = 240;
 /** Frames wider than this are scaled down: the island is at most 456 CSS px
  *  wide and the picture sits under a tint, so more detail is wasted memory. */
 const MAX_WIDTH = 360;
+/** Most memory the decoded frames may take. A long GIF that would need more
+ *  is kept at a lower frame rate rather than cut short. */
+const BUDGET_BYTES = 96 * 1024 * 1024;
+/** A stop for broken files that claim endless frames. */
+const MAX_SOURCE_FRAMES = 20_000;
 
 /** Decodes `blob` into frames at its own shape, at most MAX_WIDTH px wide.
  *  Null while decoding or on failure. */
@@ -140,66 +146,95 @@ export function useFrames(blob: Blob | null) {
   useEffect(() => {
     setFrames(null);
     if (!blob) return;
-    let cancelled = false;
-    const made: ImageBitmap[] = [];
-    const fit = (iw: number, ih: number) => {
-      const w = Math.min(MAX_WIDTH, iw);
-      return { w: Math.round(w), h: Math.round((w * ih) / iw) };
-    };
-
-    (async () => {
-      const ends: number[] = [];
-      let total = 0;
-      let box = { w: 1, h: 1 };
-
-      if ("ImageDecoder" in window && (await ImageDecoder.isTypeSupported(blob.type))) {
-        const decoder = new ImageDecoder({ data: blob.stream(), type: blob.type });
-        await decoder.tracks.ready;
-        const count = Math.min(MAX_FRAMES, decoder.tracks.selectedTrack?.frameCount ?? 1);
-        for (let i = 0; i < count && !cancelled; i++) {
-          const { image } = await decoder.decode({ frameIndex: i });
-          if (i === 0) box = fit(image.displayWidth, image.displayHeight);
-          made.push(
-            await createImageBitmap(image, {
-              resizeWidth: box.w,
-              resizeHeight: box.h,
-              resizeQuality: "high",
-            }),
-          );
-          // GIF frames without a delay play at 10 fps, as browsers do.
-          total += (image.duration ?? 0) / 1e6 || 0.1;
-          ends.push(total);
-          image.close();
-        }
-        decoder.close();
-      } else {
-        // No decoder for this type: show it as a still picture.
-        const first = await createImageBitmap(blob);
-        box = fit(first.width, first.height);
-        made.push(
-          await createImageBitmap(first, {
-            resizeWidth: box.w,
-            resizeHeight: box.h,
-            resizeQuality: "high",
-          }),
-        );
-        first.close();
-        total = 1;
-        ends.push(1);
-      }
-
-      if (!cancelled) setFrames({ ...box, bitmaps: made, ends, total });
-    })().catch(() => {
-      if (!cancelled) setFrames(null);
-    });
-
+    const job = { cancelled: false };
+    let done: Frames | null = null;
+    decodeFrames(blob, job)
+      .then((f) => {
+        if (job.cancelled) f.bitmaps.forEach((b) => b.close());
+        else setFrames((done = f));
+      })
+      .catch(() => {});
     return () => {
-      cancelled = true;
-      made.forEach((b) => b.close());
+      job.cancelled = true;
+      done?.bitmaps.forEach((b) => b.close());
     };
   }, [blob]);
 
   return frames;
+}
+
+const fit = (iw: number, ih: number) => {
+  const w = Math.min(MAX_WIDTH, iw);
+  return { w: Math.round(w), h: Math.round((w * ih) / iw) };
+};
+
+/** The idle ticker draws IDLE_FPS frames a second, so source frames shorter
+ *  than one tick would never show: only the first frame in each tick's slot
+ *  is kept, and it lasts until the next kept one. When the kept frames would
+ *  pass the memory budget, every other one goes and the slot doubles, so the
+ *  whole GIF always plays, just less smoothly if it is very long. */
+export async function decodeFrames(blob: Blob, job = { cancelled: false }): Promise<Frames> {
+  let kept: { bmp: ImageBitmap; start: number; end: number }[] = [];
+  let total = 0;
+  let box = { w: 1, h: 1 };
+  const bitmap = (src: ImageBitmapSource) =>
+    createImageBitmap(src, { resizeWidth: box.w, resizeHeight: box.h, resizeQuality: "high" });
+
+  try {
+    if ("ImageDecoder" in window && (await ImageDecoder.isTypeSupported(blob.type))) {
+      // The whole file at once: from a stream, frameCount only counts the
+      // frames read so far.
+      const decoder = new ImageDecoder({ data: await blob.arrayBuffer(), type: blob.type });
+      try {
+        await decoder.completed;
+        await decoder.tracks.ready;
+        const count = Math.min(MAX_SOURCE_FRAMES, decoder.tracks.selectedTrack?.frameCount ?? 1);
+        let slot = 1 / IDLE_FPS;
+        let maxKept = Infinity;
+        for (let i = 0; i < count && !job.cancelled; i++) {
+          const { image } = await decoder.decode({ frameIndex: i });
+          if (i === 0) {
+            box = fit(image.displayWidth, image.displayHeight);
+            maxKept = Math.max(2, Math.floor(BUDGET_BYTES / (box.w * box.h * 4)));
+          }
+          const start = total;
+          // GIF frames without a delay play at 10 fps, as browsers do.
+          total += (image.duration ?? 0) / 1e6 || 0.1;
+          const last = kept[kept.length - 1];
+          if (!last || start >= last.start + slot - 1e-6) {
+            kept.push({ bmp: await bitmap(image), start, end: total });
+          } else {
+            last.end = total;
+          }
+          image.close();
+          if (kept.length > maxKept) {
+            const thinned: typeof kept = [];
+            for (let k = 0; k < kept.length; k += 2) {
+              const next = kept[k + 1];
+              next?.bmp.close();
+              thinned.push({ ...kept[k], end: next ? next.end : kept[k].end });
+            }
+            kept = thinned;
+            slot *= 2;
+          }
+        }
+      } finally {
+        decoder.close();
+      }
+    } else {
+      // No decoder for this type: show it as a still picture.
+      const first = await createImageBitmap(blob);
+      box = fit(first.width, first.height);
+      kept.push({ bmp: await bitmap(first), start: 0, end: 1 });
+      first.close();
+      total = 1;
+    }
+  } catch (e) {
+    kept.forEach((k) => k.bmp.close());
+    throw e;
+  }
+
+  return { ...box, bitmaps: kept.map((k) => k.bmp), ends: kept.map((k) => k.end), total };
 }
 
 /** The frame showing `t` seconds into the loop. */

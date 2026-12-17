@@ -119,7 +119,7 @@ function NothingPlaying() {
       {player && (
         <button
           type="button"
-          onClick={() => commands.appLaunch(player.id)}
+          onClick={() => commands.appActivate(player.id, false)}
           className="flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-raised-3 pr-3.5 pl-3 text-13 text-fg transition-[background-color,scale] duration-150 ease-out hover:bg-raised-3/70 active:scale-[0.97]"
         >
           <Play size={14} strokeWidth={1.5} fill="currentColor" />

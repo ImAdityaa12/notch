@@ -1,0 +1,251 @@
+//! Which quick apps have a window open, and bringing one to the front the
+//! way the taskbar does: start it when nothing is open, restore and focus
+//! its window, or minimize it when it is already in front.
+//!
+//! A window counts when the taskbar would show it: visible, not owned, not a
+//! tool window, not cloaked. It belongs to an app when its AppUserModelID
+//! (the window's own, else its packaged process's) is the app's id, or when
+//! its process runs the executable the app's shortcut starts.
+
+use std::mem::size_of;
+
+use windows::{
+    core::{BOOL, PWSTR},
+    Win32::{
+        Foundation::{CloseHandle, HANDLE, HWND, LPARAM},
+        Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED},
+        Storage::{EnhancedStorage::PKEY_AppUserModel_ID, Packaging::Appx::GetApplicationUserModelId},
+        System::{
+            Com::{CoTaskMemFree, StructuredStorage::PropVariantToStringAlloc},
+            Threading::{
+                OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+                PROCESS_QUERY_LIMITED_INFORMATION,
+            },
+        },
+        UI::{
+            Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_MOUSE},
+            Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow},
+            WindowsAndMessaging::{
+                EnumChildWindows, EnumWindows, GetClassNameW, GetForegroundWindow, GetWindow,
+                GetWindowLongW, GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic,
+                IsWindowVisible, SetForegroundWindow, ShowWindowAsync, GWL_EXSTYLE, GW_OWNER,
+                SW_MINIMIZE, SW_RESTORE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+            },
+        },
+    },
+};
+
+use crate::apps::{app_launch, on_sta, targets, Target};
+
+/// A taskbar window and what it can be matched by, lowercase.
+struct Win {
+    hwnd: isize,
+    aumids: Vec<String>,
+    exe: Option<String>,
+}
+
+impl Win {
+    fn is(&self, t: &Target) -> bool {
+        self.aumids.iter().any(|a| *a == t.id)
+            || (self.exe.is_some() && self.exe == t.exe)
+    }
+}
+
+/// The ids among `ids` that have a window open.
+#[tauri::command(async)]
+pub fn apps_running(ids: Vec<String>) -> Vec<String> {
+    let wins = on_sta(windows).unwrap_or_default();
+    let targets = targets().lock().unwrap();
+    ids.into_iter()
+        .filter(|id| targets.get(id).is_some_and(|t| wins.iter().any(|w| w.is(t))))
+        .collect()
+}
+
+/// Like clicking the app on the taskbar. With `toggle` off (opening it from
+/// a notification), an app already in front stays there.
+#[tauri::command(async)]
+pub fn app_activate(id: String, toggle: bool) -> Result<(), String> {
+    let target = targets().lock().unwrap().get(&id).cloned();
+    let wins: Vec<isize> = match target {
+        Some(t) => on_sta(move || windows().into_iter().filter(|w| w.is(&t)).map(|w| w.hwnd).collect())
+            .unwrap_or_default(),
+        None => Vec::new(),
+    };
+    let Some(&top) = wins.first() else {
+        return app_launch(id);
+    };
+    let fg = unsafe { GetForegroundWindow() }.0 as isize;
+    if wins.contains(&fg) {
+        if wins.len() > 1 {
+            // Several windows: step to the one used longest ago, so repeated
+            // clicks go through them all.
+            focus(*wins.last().unwrap());
+        } else if toggle {
+            unsafe {
+                let _ = ShowWindowAsync(hwnd(fg), SW_MINIMIZE);
+            }
+        }
+        return Ok(());
+    }
+    focus(top);
+    Ok(())
+}
+
+fn hwnd(h: isize) -> HWND {
+    HWND(h as _)
+}
+
+fn focus(h: isize) {
+    let w = hwnd(h);
+    unsafe {
+        if IsIconic(w).as_bool() {
+            let _ = ShowWindowAsync(w, SW_RESTORE);
+        }
+        if SetForegroundWindow(w).as_bool() && GetForegroundWindow() == w {
+            return;
+        }
+        // The click went to the webview's process, not this one, so Windows
+        // may refuse the focus change. Input of our own lifts that.
+        let input = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
+        SendInput(&[input], size_of::<INPUT>() as i32);
+        let _ = SetForegroundWindow(w);
+    }
+}
+
+/// Taskbar windows, front to back.
+fn windows() -> Vec<Win> {
+    let mut handles: Vec<HWND> = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(collect), LPARAM(&mut handles as *mut Vec<HWND> as isize));
+    }
+    let me = std::process::id();
+    handles.into_iter().filter(|&h| on_taskbar(h)).filter_map(|h| describe(h, me)).collect()
+}
+
+unsafe extern "system" fn collect(h: HWND, out: LPARAM) -> BOOL {
+    unsafe { (*(out.0 as *mut Vec<HWND>)).push(h) };
+    true.into()
+}
+
+fn on_taskbar(h: HWND) -> bool {
+    unsafe {
+        if !IsWindowVisible(h).as_bool() || GetWindowTextLengthW(h) == 0 {
+            return false;
+        }
+        let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+        let app_window = ex & WS_EX_APPWINDOW.0 != 0;
+        let owned = GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid());
+        if !app_window && (owned || ex & WS_EX_TOOLWINDOW.0 != 0) {
+            return false;
+        }
+        let mut cloaked = 0u32;
+        let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, (&mut cloaked as *mut u32).cast(), 4);
+        if cloaked != 0 {
+            return false;
+        }
+        !matches!(
+            class(h).as_str(),
+            "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+        )
+    }
+}
+
+fn describe(h: HWND, me: u32) -> Option<Win> {
+    let pid = pid(h);
+    if pid == me {
+        return None;
+    }
+    let mut aumids = Vec::new();
+    if let Some(a) = window_aumid(h) {
+        aumids.push(a);
+    }
+    let mut exe = exe_path(pid);
+    // Store apps draw inside a frame owned by ApplicationFrameHost; the app's
+    // own process owns a child window.
+    if exe.as_deref().is_some_and(|e| e.ends_with("\\applicationframehost.exe")) {
+        exe = None;
+        if let Some(child) = frame_child_pid(h, pid) {
+            if let Some(a) = process_aumid(child) {
+                aumids.push(a);
+            }
+        }
+    } else if let Some(a) = process_aumid(pid) {
+        aumids.push(a);
+    }
+    // Explorer's folder windows carry no id of their own.
+    if class(h) == "CabinetWClass" {
+        aumids.push("microsoft.windows.explorer".into());
+    }
+    Some(Win { hwnd: h.0 as isize, aumids, exe })
+}
+
+fn pid(h: HWND) -> u32 {
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    pid
+}
+
+fn class(h: HWND) -> String {
+    let mut buf = [0u16; 64];
+    let n = unsafe { GetClassNameW(h, &mut buf) } as usize;
+    String::from_utf16_lossy(&buf[..n])
+}
+
+fn window_aumid(h: HWND) -> Option<String> {
+    unsafe {
+        let store: IPropertyStore = SHGetPropertyStoreForWindow(h).ok()?;
+        let value = store.GetValue(&PKEY_AppUserModel_ID).ok()?;
+        let p = PropVariantToStringAlloc(&value).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as _));
+        s.filter(|s| !s.is_empty()).map(|s| s.to_lowercase())
+    }
+}
+
+fn frame_child_pid(frame: HWND, frame_pid: u32) -> Option<u32> {
+    let mut found = (frame_pid, 0u32);
+    unsafe extern "system" fn child(h: HWND, out: LPARAM) -> BOOL {
+        let found = unsafe { &mut *(out.0 as *mut (u32, u32)) };
+        let p = pid(h);
+        if p != found.0 {
+            found.1 = p;
+            return false.into();
+        }
+        true.into()
+    }
+    unsafe {
+        let _ = EnumChildWindows(Some(frame), Some(child), LPARAM(&mut found as *mut (u32, u32) as isize));
+    }
+    (found.1 != 0).then_some(found.1)
+}
+
+fn with_process<T>(pid: u32, f: impl FnOnce(HANDLE) -> Option<T>) -> Option<T> {
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let out = f(h);
+        let _ = CloseHandle(h);
+        out
+    }
+}
+
+fn exe_path(pid: u32) -> Option<String> {
+    with_process(pid, |h| unsafe {
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).ok()?;
+        Some(String::from_utf16_lossy(&buf[..len as usize]).to_lowercase())
+    })
+}
+
+/// A packaged process's AppUserModelID; desktop processes have none.
+fn process_aumid(pid: u32) -> Option<String> {
+    with_process(pid, |h| unsafe {
+        let mut buf = [0u16; 256];
+        let mut len = buf.len() as u32;
+        if GetApplicationUserModelId(h, &mut len, Some(PWSTR(buf.as_mut_ptr()))).0 != 0 {
+            return None;
+        }
+        let n = (len as usize).saturating_sub(1);
+        Some(String::from_utf16_lossy(&buf[..n]).to_lowercase())
+    })
+}

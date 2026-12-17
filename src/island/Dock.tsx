@@ -72,11 +72,17 @@ export function DockItem({
   onClick,
   children,
   disabled,
+  badge,
+  running,
 }: {
   label: string;
   onClick: () => void;
   children: ReactNode;
   disabled?: boolean;
+  /** A red dot at the top right: the app has notifications. */
+  badge?: boolean;
+  /** A dot under the item: the app has a window open. */
+  running?: boolean;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
   const ctx = useContext(DockContext);
@@ -90,7 +96,7 @@ export function DockItem({
     <motion.button
       ref={ref}
       type="button"
-      aria-label={label}
+      aria-label={[label, running && "open", badge && "has notifications"].filter(Boolean).join(", ")}
       disabled={disabled}
       onClick={onClick}
       onHoverStart={() => setHovered(true)}
@@ -114,6 +120,30 @@ export function DockItem({
         )}
       </AnimatePresence>
       {children}
+      <AnimatePresence>
+        {badge && (
+          <motion.span
+            key="badge"
+            aria-hidden
+            initial={{ opacity: 0, scale: 0.4 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.4 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+            className="pointer-events-none absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-danger shadow-[0_0_0_2px_var(--color-raised)]"
+          />
+        )}
+        {running && (
+          <motion.span
+            key="running"
+            aria-hidden
+            initial={{ opacity: 0, scale: 0.4 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.4 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+            className="pointer-events-none absolute -bottom-[5px] left-1/2 -ml-0.5 size-1 rounded-full bg-fg-2"
+          />
+        )}
+      </AnimatePresence>
     </motion.button>
   );
 }

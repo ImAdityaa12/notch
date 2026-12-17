@@ -40,6 +40,10 @@ export const commands = {
   setHitRect: (x: number, y: number, w: number, h: number) =>
     call("set_hit_rect", { x, y, w, h }),
   dragIsland: () => call("island_drag"),
+  /** Let the island take the keyboard (a text field is in use), or give it
+   *  back to the app that had it. */
+  islandKeyboard: (on: boolean) =>
+    inApp ? invoke("island_keyboard", { on }).catch(() => {}) : Promise.resolve(),
 
   setSettings: (patch: DeepPartial<Settings>) => {
     // Show the change at once; Rust publishes the saved result.
@@ -89,8 +93,35 @@ export const commands = {
     useIsland.getState().set({ open: false });
     call("app_launch", { id });
   },
+  /** Like a taskbar click: start the app, bring its window to the front,
+   *  or (with `toggle`) minimize it when it already is in front. */
+  appActivate: (id: string, toggle = true) => {
+    useIsland.getState().set({ open: false });
+    if (inApp) invoke("app_activate", { id, toggle }).catch(() => call("app_launch", { id }));
+  },
   appsRefresh: () => call("apps_refresh"),
 };
+
+/** Keep `running` up to date for these app ids while the returned function
+ *  is not called. */
+export function watchRunning(ids: string[]) {
+  if (!inApp || ids.length === 0) return () => {};
+  let live = true;
+  const check = () =>
+    invoke<string[]>("apps_running", { ids })
+      .then((running) => {
+        if (!live) return;
+        const s = useIsland.getState();
+        if (running.join("|") !== s.running.join("|")) s.set({ running });
+      })
+      .catch(() => {});
+  check();
+  const timer = setInterval(check, 1500);
+  return () => {
+    live = false;
+    clearInterval(timer);
+  };
+}
 
 const iconRequests = new Set<string>();
 

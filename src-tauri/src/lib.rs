@@ -2,6 +2,7 @@ mod apps;
 mod bus;
 mod glass;
 mod island;
+mod running;
 mod settings;
 mod shelf;
 mod sources;
@@ -24,6 +25,7 @@ pub fn run() {
             bus::snapshot,
             island::set_hit_rect,
             island::island_drag,
+            island::island_keyboard,
             settings::set_settings,
             shelf::shelf_add,
             shelf::shelf_remove,
@@ -46,6 +48,8 @@ pub fn run() {
             apps::exe_icons,
             sources::stats::set_stats,
             apps::app_launch,
+            running::apps_running,
+            running::app_activate,
             apps::apps_refresh,
         ])
         .setup(|app| {

@@ -13,19 +13,21 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
 use tauri::AppHandle;
 use windows::{
-    core::{Result, HSTRING, PCWSTR, PWSTR},
+    core::{Interface, Result, GUID, HSTRING, PCWSTR, PWSTR},
     Win32::{
         Foundation::SIZE,
         Graphics::Gdi::{
             DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO,
             BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HGDIOBJ,
         },
+        Storage::EnhancedStorage::PKEY_Link_TargetParsingPath,
         System::Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED},
         UI::{
             Shell::{
-                BHID_EnumItems, IEnumShellItems, IShellItem, IShellItemImageFactory,
-                SHCreateItemFromParsingName, ShellExecuteW, SIGDN, SIGDN_NORMALDISPLAY,
-                SIGDN_PARENTRELATIVEPARSING, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
+                BHID_EnumItems, IEnumShellItems, IShellItem, IShellItem2, IShellItemImageFactory,
+                SHCreateItemFromParsingName, SHGetKnownFolderPath, ShellExecuteW, KF_FLAG_DEFAULT,
+                SIGDN, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, SIIGBF_BIGGERSIZEOK,
+                SIIGBF_ICONONLY,
             },
             WindowsAndMessaging::SW_SHOWNORMAL,
         },
@@ -47,9 +49,23 @@ fn icons() -> &'static Mutex<HashMap<String, Option<String>>> {
     ICONS.get_or_init(Default::default)
 }
 
+/// What a running window is matched against: the app's id (an AppUserModelID
+/// for packaged apps and for desktop apps whose shortcut sets one) and, for
+/// desktop apps, the executable its shortcut starts. Both lowercase.
+#[derive(Clone)]
+pub struct Target {
+    pub id: String,
+    pub exe: Option<String>,
+}
+
+pub fn targets() -> &'static Mutex<HashMap<String, Target>> {
+    static TARGETS: OnceLock<Mutex<HashMap<String, Target>>> = OnceLock::new();
+    TARGETS.get_or_init(Default::default)
+}
+
 /// Run `f` on a fresh single-threaded COM apartment, which some shell icon
 /// handlers need.
-fn on_sta<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+pub fn on_sta<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
     thread::spawn(move || unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let out = f();
@@ -68,6 +84,38 @@ pub fn setup(app: &AppHandle) {
     });
 }
 
+/// The executable a desktop app's shortcut starts, lowercase. Packaged apps
+/// have none.
+fn exe(item: &IShellItem, id: &str) -> Option<String> {
+    let linked = item.cast::<IShellItem2>().ok().and_then(|item| unsafe {
+        let p = item.GetString(&PKEY_Link_TargetParsingPath).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as _));
+        s
+    });
+    let path = linked.or_else(|| known_folder_path(id))?;
+    let path = path.to_lowercase();
+    path.ends_with(".exe").then_some(path)
+}
+
+/// Desktop apps without a shortcut AUMID get ids like
+/// `{6D809377-6AF0-444B-8957-A3773F02200E}\App\app.exe`: a known folder,
+/// then a path in it.
+fn known_folder_path(id: &str) -> Option<String> {
+    if id.len() > 2 && id.as_bytes()[1] == b':' {
+        return Some(id.to_string());
+    }
+    let rest = id.strip_prefix('{')?;
+    let (guid, path) = rest.split_once("}\\")?;
+    let guid = GUID::try_from(guid).ok()?;
+    unsafe {
+        let p = SHGetKnownFolderPath(&guid, KF_FLAG_DEFAULT, None).ok()?;
+        let base = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as _));
+        Some(format!("{}\\{path}", base?))
+    }
+}
+
 fn name(item: &IShellItem, kind: SIGDN) -> Option<String> {
     unsafe {
         let p: PWSTR = item.GetDisplayName(kind).ok()?;
@@ -82,6 +130,7 @@ fn list() -> Result<Vec<App>> {
         unsafe { SHCreateItemFromParsingName(&HSTRING::from("shell:AppsFolder"), None)? };
     let items: IEnumShellItems = unsafe { folder.BindToHandler(None, &BHID_EnumItems)? };
     let mut out = Vec::new();
+    let mut found = HashMap::new();
     loop {
         let mut batch: [Option<IShellItem>; 32] = Default::default();
         let mut got = 0u32;
@@ -96,12 +145,15 @@ fn list() -> Result<Vec<App>> {
                 continue;
             };
             if keep(&id, &name) {
+                let target = Target { id: id.to_lowercase(), exe: exe(item, &id) };
+                found.insert(id.clone(), target);
                 out.push(App { id, name });
             }
         }
     }
     out.sort_by_key(|a| a.name.to_lowercase());
     out.dedup_by(|a, b| a.id == b.id);
+    *targets().lock().unwrap() = found;
     Ok(out)
 }
 
