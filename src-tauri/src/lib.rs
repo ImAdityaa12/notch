@@ -1,6 +1,7 @@
 mod apps;
 mod bus;
 mod glass;
+mod hotkey;
 mod island;
 mod running;
 mod settings;
@@ -59,6 +60,7 @@ pub fn run() {
             shelf::setup(app.handle());
             apps::setup(app.handle());
             setup_tray(app)?;
+            hotkey::setup(app.handle());
             sources::start(app.handle());
             glass::start(app.handle());
             Ok(())

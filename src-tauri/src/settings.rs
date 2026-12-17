@@ -57,6 +57,9 @@ pub struct Settings {
     /// App ids (shell:AppsFolder parsing names) on the home panel, in order.
     /// None until the user picks, so the UI can choose sensible defaults.
     pub pinned_apps: Option<Vec<String>>,
+    /// The shortcut that opens app search from anywhere, like "Ctrl+K".
+    /// Empty turns it off.
+    pub palette_hotkey: String,
     /// Where the user dragged the island. None: top center of the primary
     /// display.
     pub position: Option<Position>,
@@ -85,6 +88,7 @@ impl Default for Settings {
             autostart: false,
             modules: Modules::default(),
             pinned_apps: None,
+            palette_hotkey: "Ctrl+K".into(),
             position: None,
         }
     }
@@ -138,6 +142,9 @@ pub fn set_settings(app: AppHandle, state: State<SettingsState>, patch: Value) -
     }
     if current.position != next.position {
         crate::island::reposition(&app);
+    }
+    if current.palette_hotkey != next.palette_hotkey {
+        crate::hotkey::refresh();
     }
     Ok(())
 }

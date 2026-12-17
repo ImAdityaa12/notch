@@ -60,10 +60,13 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
-/* Focus rings for keyboard users only. */
-:focus-visible {
-  outline: 2px solid rgb(238 240 245 / 0.5);
-  outline-offset: 2px;
+/* Focus rings for keyboard users only. In the base layer, so a field that
+   shows focus its own way (the app search box) can turn it off. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid rgb(238 240 245 / 0.5);
+    outline-offset: 2px;
+  }
 }
 
 /* The idle animation (PLAN.md section 5) is driven by src/lib/ticker.ts, not

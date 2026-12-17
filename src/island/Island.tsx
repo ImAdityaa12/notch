@@ -5,12 +5,14 @@ import { commands, inApp } from "../lib/bridge";
 import { cn } from "../lib/format";
 import { DownloadBubble, DownloadCompact } from "../modules/Downloads";
 import { MediaBubble, MediaCompact, MediaWash } from "../modules/NowPlaying";
+import { Palette } from "../modules/Palette";
 import { TimerCompact, TimerRing } from "../modules/Timer";
 import {
   AlertView,
   BrightnessOsd,
   CapsOsd,
   ChargingOsd,
+  LaunchOsd,
   PrivacyOsd,
   UnpluggedOsd,
   VolumeOsd,
@@ -38,7 +40,7 @@ const BUBBLE = 36;
 const EXPANDED_W = 456;
 
 /** PLAN.md section 3. Expanded height follows its content. */
-const SIZE: Record<Exclude<ViewKind, "expanded">, { w: number; h: number; r: number }> = {
+const SIZE: Record<Exclude<ViewKind, "expanded" | "palette">, { w: number; h: number; r: number }> = {
   idle: { w: 120, h: 32, r: 16 },
   media: { w: 160, h: 32, r: 16 },
   timer: { w: 200, h: 36, r: 18 },
@@ -49,6 +51,7 @@ const SIZE: Record<Exclude<ViewKind, "expanded">, { w: number; h: number; r: num
   charging: { w: 288, h: 36, r: 18 },
   unplugged: { w: 288, h: 36, r: 18 },
   caps: { w: 200, h: 36, r: 18 },
+  launch: { w: 240, h: 36, r: 18 },
   alert: { w: 360, h: 72, r: 28 },
 };
 
@@ -97,11 +100,17 @@ export function Island() {
   const view = pickView(state);
   const [expandedH, setExpandedH] = useState(176);
   const onHeight = useCallback((h: number) => setExpandedH(Math.ceil(h)), []);
+  // Its own height: while one view leaves and the other arrives, both are
+  // on the page and would report over each other.
+  const [paletteH, setPaletteH] = useState(340);
+  const onPaletteHeight = useCallback((h: number) => setPaletteH(Math.ceil(h)), []);
 
   const idleMedia = useIdleMedia();
   const size =
     view.kind === "expanded"
       ? { w: EXPANDED_W, h: expandedH, r: 28 }
+      : view.kind === "palette"
+        ? { w: EXPANDED_W, h: paletteH, r: 24 }
       : view.kind === "idle"
         ? idleSize(
             !!idleMedia,
@@ -135,14 +144,15 @@ export function Island() {
 
   // WebView2 trims its memory a few seconds after the island closes (the
   // closed pill draws little) and works normally again the moment it opens.
+  const awake = state.open || state.palette;
   useEffect(() => {
-    if (state.open) {
+    if (awake) {
       commands.islandMemory(false);
       return;
     }
     const id = setTimeout(() => commands.islandMemory(true), 3000);
     return () => clearTimeout(id);
-  }, [state.open]);
+  }, [awake]);
 
   // A file dialog opened from the island has closed: if the cursor is not
   // back on the island, close it as leaving would have.
@@ -267,7 +277,7 @@ export function Island() {
                   dragged.current = false;
                   return;
                 }
-                if (!state.open) useIsland.getState().set({ open: true });
+                if (!state.open && !state.palette) useIsland.getState().set({ open: true });
               }}
               style={{ cursor: state.moving ? "grabbing" : undefined }}
             >
@@ -290,10 +300,15 @@ export function Island() {
                       className="shrink-0"
                       style={{
                         width: size.w,
-                        height: view.kind === "expanded" ? "auto" : size.h,
+                        height: view.kind === "expanded" || view.kind === "palette" ? "auto" : size.h,
                       }}
                     >
-                      <Content kind={view.kind} tone={tone} still={still} onHeight={onHeight} />
+                      <Content
+                        kind={view.kind}
+                        tone={tone}
+                        still={still}
+                        onHeight={view.kind === "palette" ? onPaletteHeight : onHeight}
+                      />
                     </div>
                   </motion.div>
                 </AnimatePresence>
@@ -351,6 +366,8 @@ function Content({
       return <Idle tone={tone} still={still} />;
     case "expanded":
       return <Expanded onHeight={onHeight} />;
+    case "palette":
+      return <Palette onHeight={onHeight} />;
     case "alert":
       return <AlertView />;
     case "volume":
@@ -367,6 +384,8 @@ function Content({
       return <UnpluggedOsd />;
     case "caps":
       return <CapsOsd />;
+    case "launch":
+      return <LaunchOsd />;
     case "media":
       return <MediaCompact />;
     case "timer":

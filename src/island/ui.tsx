@@ -109,3 +109,31 @@ export function Toggle({
     </button>
   );
 }
+
+/** One key of a shortcut. `down` presses it in for a moment, so the key
+ *  just used on the keyboard answers on screen. */
+export function Keycap({ children, down = false }: { children: ReactNode; down?: boolean }) {
+  return (
+    <kbd
+      className={cn(
+        "grid h-5 min-w-5 place-items-center rounded-md px-1 font-sans text-12 leading-none text-fg-2 transition-[translate,background-color] duration-100 ease-out",
+        down
+          ? "translate-y-px bg-raised-3 shadow-[inset_0_0_0_1px_var(--color-hairline)]"
+          : "bg-raised-2 shadow-[inset_0_0_0_1px_var(--color-hairline),0_1px_0_var(--color-hairline)]",
+      )}
+    >
+      {children}
+    </kbd>
+  );
+}
+
+/** "Ctrl+Shift+K" as keycaps. */
+export function Shortcut({ combo }: { combo: string }) {
+  return (
+    <span className="flex gap-1">
+      {combo.split("+").map((k, i) => (
+        <Keycap key={i}>{k}</Keycap>
+      ))}
+    </span>
+  );
+}
