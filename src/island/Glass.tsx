@@ -46,7 +46,9 @@ async function texture(wp: Wallpaper, w: number, h: number): Promise<Texture | n
     } catch {
       return null;
     }
-    const { naturalWidth: iw, naturalHeight: ih } = img;
+    // Rust sends a small copy; center and tile go by the original's size.
+    const iw = wp.w || img.naturalWidth;
+    const ih = wp.h || img.naturalHeight;
     // Center and tile show the picture at its own pixel size.
     const native = SCALE / devicePixelRatio;
     if (wp.fit === "tile") {

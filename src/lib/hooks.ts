@@ -14,30 +14,55 @@ export function useNow(ms: number, active = true) {
   return now;
 }
 
-/** A color taken from album art, adjusted to read on black. This is the
- *  "moment" from the plan: the progress bar and waveform pick it up. */
-export function useArtColor(src: string | null) {
-  const [color, setColor] = useState<string | null>(null);
+/** Colors taken from album art. `accent` reads on black (the player's
+ *  progress bar and waveform), `light` reads on `deep`, the color the
+ *  media pill is washed with. Null for grey art, or before the art loads. */
+export type ArtPalette = { accent: string; light: string; deep: string };
+
+/** The last few songs' palettes, so the pill and the player share one read
+ *  and switching back to a song costs nothing. */
+const palettes = new Map<string, Promise<ArtPalette | null>>();
+
+function artPalette(src: string) {
+  let p = palettes.get(src);
+  if (!p) {
+    p = new Promise<ArtPalette | null>((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve(paletteOf(img));
+      img.onerror = () => resolve(null);
+      img.src = src;
+    });
+    palettes.set(src, p);
+    while (palettes.size > 4) palettes.delete(palettes.keys().next().value!);
+  }
+  return p;
+}
+
+export function useArtPalette(src: string | null) {
+  const [palette, setPalette] = useState<ArtPalette | null>(null);
   useEffect(() => {
     if (!src) {
-      setColor(null);
+      setPalette(null);
       return;
     }
     let cancelled = false;
-    const img = new Image();
-    img.onload = () => {
-      if (cancelled) return;
-      setColor(dominantColor(img));
-    };
-    img.src = src;
+    void artPalette(src).then((p) => {
+      if (!cancelled) setPalette(p);
+    });
     return () => {
       cancelled = true;
     };
   }, [src]);
-  return color;
+  return palette;
 }
 
-function dominantColor(img: HTMLImageElement): string | null {
+/** The art's accent color, adjusted to read on black. This is the "moment"
+ *  from the plan: the progress bar and waveform pick it up. */
+export function useArtColor(src: string | null) {
+  return useArtPalette(src)?.accent ?? null;
+}
+
+function paletteOf(img: HTMLImageElement): ArtPalette | null {
   const size = 24;
   const canvas = document.createElement("canvas");
   canvas.width = size;
@@ -63,10 +88,16 @@ function dominantColor(img: HTMLImageElement): string | null {
     weight += w;
   }
   const [h, s] = toHsl(r / weight, g / weight, b / weight);
-  // Keep it calm and readable on black.
-  const sat = Math.min(s, 0.6);
-  if (sat < 0.12) return null;
-  return `hsl(${Math.round(h)} ${Math.round(sat * 100)}% 66%)`;
+  if (s < 0.12) return null;
+  const hue = Math.round(h);
+  const pct = (x: number) => Math.round(x * 100);
+  return {
+    // Calm and readable on black.
+    accent: `hsl(${hue} ${pct(Math.min(s, 0.6))}% 66%)`,
+    light: `hsl(${hue} ${pct(Math.min(s, 0.5))}% 84%)`,
+    // Rich but dark, so white text and the light tone stay legible.
+    deep: `hsl(${hue} ${pct(Math.min(s * 1.1, 0.7))}% 30%)`,
+  };
 }
 
 function toHsl(r: number, g: number, b: number): [number, number, number] {

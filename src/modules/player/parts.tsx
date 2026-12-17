@@ -962,6 +962,9 @@ export const DitherBackground = React.memo(function DitherBackground({
         if (st.texNew) st.gl.deleteTexture(st.texNew);
         if (st.buffer) st.gl.deleteBuffer(st.buffer);
         st.gl.deleteProgram(st.program);
+        // Free the context now rather than at the next garbage collection:
+        // each opening of the panel makes a new one.
+        st.gl.getExtension("WEBGL_lose_context")?.loseContext();
       }
       glStateRef.current = null;
     };

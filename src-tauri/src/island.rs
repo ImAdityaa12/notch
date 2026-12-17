@@ -256,6 +256,32 @@ pub fn reset_position(app: &AppHandle) {
     reposition(app);
 }
 
+/// Ask WebView2 to trim its memory while the island is closed (caches,
+/// compressed or swapped-out pages), and to work normally while it is open.
+/// The closed island draws little, so the cost of low mode goes unseen.
+#[tauri::command]
+pub fn island_memory(app: AppHandle, low: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    };
+    use windows::core::Interface;
+    let Some(win) = app.get_webview_window(LABEL) else {
+        return;
+    };
+    let level = if low {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+    } else {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+    };
+    let _ = win.with_webview(move |w| unsafe {
+        // Older WebView2 runtimes lack the setting; nothing to do there.
+        if let Ok(core) = w.controller().CoreWebView2().and_then(|c| c.cast::<ICoreWebView2_19>()) {
+            let _ = core.SetMemoryUsageTargetLevel(level);
+        }
+    });
+}
+
 /// The island never takes focus, so it cannot steal it from the app in use.
 /// A text field in it needs the keyboard, though: while one is focused the
 /// window becomes focusable and takes focus, and afterwards it gives focus

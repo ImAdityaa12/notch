@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { commands, inApp } from "../lib/bridge";
 import { cn } from "../lib/format";
 import { DownloadBubble, DownloadCompact } from "../modules/Downloads";
-import { MediaBubble, MediaCompact } from "../modules/NowPlaying";
+import { MediaBubble, MediaCompact, MediaWash } from "../modules/NowPlaying";
 import { TimerCompact, TimerRing } from "../modules/Timer";
 import {
   AlertView,
@@ -132,6 +132,17 @@ export function Island() {
     );
     return () => clearTimeout(id);
   }, [state.hover, clickMode]);
+
+  // WebView2 trims its memory a few seconds after the island closes (the
+  // closed pill draws little) and works normally again the moment it opens.
+  useEffect(() => {
+    if (state.open) {
+      commands.islandMemory(false);
+      return;
+    }
+    const id = setTimeout(() => commands.islandMemory(true), 3000);
+    return () => clearTimeout(id);
+  }, [state.open]);
 
   // A file dialog opened from the island has closed: if the cursor is not
   // back on the island, close it as leaving would have.
@@ -263,6 +274,7 @@ export function Island() {
               <div ref={bg} className="absolute inset-0 overflow-hidden rounded-[inherit]">
                 <GlassFill on={glass} />
                 <GifBackdrop mode={backdrop} still={still} />
+                <MediaWash on={view.kind === "media"} />
               </div>
               <div className="absolute inset-0 overflow-hidden rounded-[inherit]">
                 <AnimatePresence mode="popLayout" initial={false} onExitComplete={clean}>

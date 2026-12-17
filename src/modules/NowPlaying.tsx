@@ -1,8 +1,9 @@
 import { Music, Play } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect, useRef } from "react";
+import { cn } from "../lib/format";
 import { commands, onPeak } from "../lib/bridge";
-import { useArtColor } from "../lib/hooks";
+import { useArtPalette } from "../lib/hooks";
 import { useIsland } from "../store/island";
 import { Player } from "./player/Player";
 
@@ -30,12 +31,42 @@ function Art({ src, size, radius }: { src: string | null; size: number; radius: 
 
 export function MediaCompact() {
   const media = useIsland((s) => s.media);
-  const color = useArtColor(media?.art ?? null);
+  const palette = useArtPalette(media?.art ?? null);
   if (!media) return null;
   return (
     <div className="flex h-full items-center justify-between pr-3 pl-1.5">
       <Art src={media.art} size={20} radius={10} />
-      <Waveform color={color ?? "var(--color-fg-2)"} />
+      <Waveform color={palette?.light ?? "var(--color-fg-2)"} />
+    </div>
+  );
+}
+
+/** The media pill's background in the song's color, over the glass or the
+ *  black island. Keeps the last color while it fades out, and eases from one
+ *  song's color to the next. */
+export function MediaWash({ on }: { on: boolean }) {
+  const art = useIsland((s) => s.media?.art ?? null);
+  const palette = useArtPalette(art);
+  const last = useRef<string | null>(null);
+  if (palette) last.current = palette.deep;
+  const shown = on && !!palette;
+  return (
+    <div
+      aria-hidden
+      className={cn(
+        "absolute inset-0 transition-[opacity,background-color] duration-500 ease-out",
+        shown ? "opacity-90" : "opacity-0",
+      )}
+      style={{ backgroundColor: last.current ?? undefined }}
+    >
+      {/* A little light on the left, under the art, and depth on the right. */}
+      <div
+        className="absolute inset-0"
+        style={{
+          background:
+            "linear-gradient(90deg, rgb(255 255 255 / 0.08), transparent 45%, rgb(0 0 0 / 0.28))",
+        }}
+      />
     </div>
   );
 }

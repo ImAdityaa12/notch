@@ -2,12 +2,13 @@
 // glass, under a soft wash when there is text on it. Every other state (the
 // open island, music, the timer) has its own content, so it fades out there.
 //
-// Frames are decoded once at the picture's own size; the canvas keeps that
-// size and CSS object-fit: cover stretches it over whatever shape the island
-// has, so the morph costs nothing extra. The idle ticker draws the frames.
+// Frames are decoded once, cut to the idle pill's shape at its pixel size;
+// the canvas keeps that size and CSS object-fit: cover stretches it over
+// whatever shape the island has while it fades, so the morph costs nothing. The idle ticker draws the frames.
 import { useEffect, useRef } from "react";
 import { cn } from "../lib/format";
 import { frameAt, useFrames, useIdleMedia } from "../lib/idleMedia";
+import { IDLE_MEDIA_SIZE } from "./Idle";
 import { useTicker } from "../lib/ticker";
 
 /** How the GIF shows in the current island state. */
@@ -18,7 +19,12 @@ const IDLE_WASH =
 
 export function GifBackdrop({ mode, still }: { mode: Backdrop; still: boolean }) {
   const blob = useIdleMedia();
-  const frames = useFrames(blob);
+  // Decoded for the pill it fills, at the screen's pixel density.
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const frames = useFrames(blob, {
+    w: Math.round(IDLE_MEDIA_SIZE.w * dpr),
+    h: Math.round(IDLE_MEDIA_SIZE.h * dpr),
+  });
   const canvas = useRef<HTMLCanvasElement>(null);
   const shown = useRef(-1);
   const visible = !!frames && mode !== "hidden";
