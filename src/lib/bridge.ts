@@ -89,8 +89,35 @@ export const commands = {
     useIsland.getState().set({ open: false });
     call("app_launch", { id });
   },
+  /** Like a taskbar click: start the app, bring its window to the front,
+   *  or (with `toggle`) minimize it when it already is in front. */
+  appActivate: (id: string, toggle = true) => {
+    useIsland.getState().set({ open: false });
+    if (inApp) invoke("app_activate", { id, toggle }).catch(() => call("app_launch", { id }));
+  },
   appsRefresh: () => call("apps_refresh"),
 };
+
+/** Keep `running` up to date for these app ids while the returned function
+ *  is not called. */
+export function watchRunning(ids: string[]) {
+  if (!inApp || ids.length === 0) return () => {};
+  let live = true;
+  const check = () =>
+    invoke<string[]>("apps_running", { ids })
+      .then((running) => {
+        if (!live) return;
+        const s = useIsland.getState();
+        if (running.join("|") !== s.running.join("|")) s.set({ running });
+      })
+      .catch(() => {});
+  check();
+  const timer = setInterval(check, 1500);
+  return () => {
+    live = false;
+    clearInterval(timer);
+  };
+}
 
 const iconRequests = new Set<string>();
 

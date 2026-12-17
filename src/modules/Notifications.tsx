@@ -18,7 +18,7 @@ import { commands, loadAppIcons } from "../lib/bridge";
 import { ago, cn } from "../lib/format";
 import { useNow } from "../lib/hooks";
 import { Chip, IconButton, icon } from "../island/ui";
-import { useIsland, type Notice } from "../store/island";
+import { noticeApps, useIsland, type Notice } from "../store/island";
 import { useFittedIcon } from "../lib/iconFit";
 
 const SPRING = { type: "spring", stiffness: 420, damping: 34, mass: 0.8 } as const;
@@ -53,7 +53,7 @@ export function NotificationsPanel() {
     if (newest > s.notificationsSeenMs) s.set({ notificationsSeenMs: newest });
   }, [list]);
 
-  const byName = useMemo(() => new Map(apps.map((a) => [a.name.toLowerCase(), a])), [apps]);
+  const appOf = useMemo(() => noticeApps(apps), [apps]);
 
   const groups = useMemo(() => {
     const isUnread = (n: Notice) =>
@@ -186,10 +186,10 @@ export function NotificationsPanel() {
               <Row
                 group={g}
                 now={now}
-                appId={byName.get(g.head.app.toLowerCase())?.id}
+                appId={appOf(g.head)?.id}
                 onOpen={(appId) => {
                   if (g.unread) setRead(g.ids, true);
-                  if (appId) commands.appLaunch(appId);
+                  if (appId) commands.appActivate(appId, false);
                 }}
                 onRead={() => setRead(g.ids, g.unread)}
                 onArchive={() => setArchived(g.ids, !g.archived)}

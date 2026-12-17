@@ -5,9 +5,9 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useState } from "react";
 import { Dock, DockDivider, DockItem } from "../island/Dock";
 import { icon } from "../island/ui";
-import { commands, loadAppIcons } from "../lib/bridge";
+import { commands, loadAppIcons, watchRunning } from "../lib/bridge";
 import { cn } from "../lib/format";
-import { useIsland, type AppEntry } from "../store/island";
+import { noticeApps, useIsland, type AppEntry } from "../store/island";
 
 const MAX_PINNED = 8;
 
@@ -85,14 +85,25 @@ export function AppIcon({
 /** Pinned apps in a magnifying dock; the pencil at the end edits them. */
 export function QuickApps({ onEdit }: { onEdit: () => void }) {
   const pinned = usePinned();
-  const loaded = useIsland((s) => s.apps.length > 0);
+  const apps = useIsland((s) => s.apps);
+  const loaded = apps.length > 0;
+  const running = useIsland((s) => s.running);
+  const notifying = useNotifyingApps(apps);
 
   useEffect(() => loadAppIcons(pinned.map((a) => a.id)), [pinned]);
+  const ids = pinned.map((a) => a.id).join("|");
+  useEffect(() => watchRunning(ids ? ids.split("|") : []), [ids]);
 
   return (
     <Dock>
       {pinned.map((a) => (
-        <DockItem key={a.id} label={a.name} onClick={() => commands.appLaunch(a.id)}>
+        <DockItem
+          key={a.id}
+          label={a.name}
+          onClick={() => commands.appActivate(a.id)}
+          running={running.includes(a.id)}
+          badge={notifying.has(a.id)}
+        >
           <DockIcon id={a.id} name={a.name} />
         </DockItem>
       ))}
@@ -104,6 +115,22 @@ export function QuickApps({ onEdit }: { onEdit: () => void }) {
       </DockItem>
     </Dock>
   );
+}
+
+/** Ids of apps with a notification still in the notification center that
+ *  the user has not archived in the panel. */
+function useNotifyingApps(apps: AppEntry[]) {
+  const notifications = useIsland((s) => s.notifications);
+  const archived = useIsland((s) => s.notices.archived);
+  return useMemo(() => {
+    const appOf = noticeApps(apps);
+    const out = new Set<string>();
+    for (const n of notifications) {
+      const app = !archived.includes(n.id) && appOf(n);
+      if (app) out.add(app.id);
+    }
+    return out;
+  }, [apps, notifications, archived]);
 }
 
 /** An app icon that fills its dock item as the item grows. */

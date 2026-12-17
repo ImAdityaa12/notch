@@ -46,6 +46,8 @@ export type Privacy = { mic: string[]; camera: string[] };
 export type Notice = {
   id: number;
   app: string;
+  /** The sending app's AppUserModelID, when Windows gives one. */
+  appId?: string | null;
   title: string;
   body: string;
   atMs: number;
@@ -187,6 +189,8 @@ type State = {
    *  inbox but stay in the Windows notification center. */
   notices: { readMs: number; read: number[]; unread: number[]; archived: number[] };
   apps: AppEntry[];
+  /** Quick app ids that have a window open, checked while the dock shows. */
+  running: string[];
   /** Icons by app id or executable path. */
   appIcons: Record<string, string>;
   /** Live only while the Stats tab is open. */
@@ -243,6 +247,7 @@ export const useIsland = create<State & Actions>()((set, get) => ({
   notificationsSeenMs: 0,
   notices: { readMs: 0, read: [], unread: [], archived: [] },
   apps: [],
+  running: [],
   appIcons: {},
   stats: null,
   wallpaper: null,
@@ -357,4 +362,13 @@ export function recording(p: Privacy) {
 /** Notifications newer than the last time the panel showed them. */
 export function unseen(s: Pick<State, "notifications" | "notificationsSeenMs">) {
   return s.notifications.filter((n) => n.atMs > s.notificationsSeenMs).length;
+}
+
+/** Finds the app a notification came from: by its AppUserModelID, which is
+ *  the app id for packaged apps and most desktop ones, else by name. */
+export function noticeApps(apps: AppEntry[]) {
+  const byId = new Map(apps.map((a) => [a.id.toLowerCase(), a]));
+  const byName = new Map(apps.map((a) => [a.name.toLowerCase(), a]));
+  return (n: Pick<Notice, "app" | "appId">): AppEntry | undefined =>
+    (n.appId ? byId.get(n.appId.toLowerCase()) : undefined) ?? byName.get(n.app.toLowerCase());
 }
