@@ -206,7 +206,8 @@ type State = {
   panel: "tabs" | "settings";
   /** Files are being dragged over the island. */
   dragOver: boolean;
-  /** A file dialog opened from the island is up: stay open behind it. */
+  /** A file dialog opened from the island is up, or a text field in it is
+   *  in use: stay open with the cursor elsewhere. */
   picking: boolean;
   /** The island itself is being moved. */
   moving: boolean;

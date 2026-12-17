@@ -25,6 +25,7 @@ pub fn run() {
             bus::snapshot,
             island::set_hit_rect,
             island::island_drag,
+            island::island_keyboard,
             settings::set_settings,
             shelf::shelf_add,
             shelf::shelf_remove,

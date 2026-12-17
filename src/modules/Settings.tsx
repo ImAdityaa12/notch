@@ -3,6 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Chip, Toggle } from "../island/ui";
 import { commands } from "../lib/bridge";
+import { useKeyboardField } from "../lib/hooks";
 import { pickIdleMedia, setIdleMedia, useIdleMedia } from "../lib/idleMedia";
 import { THEMES, useIsland, type IdleText, type Modules } from "../store/island";
 
@@ -150,6 +151,7 @@ function IdleGifPicker() {
  *  leaving the field, not on every key. */
 function IdleTextInput({ value }: { value: string }) {
   const [draft, setDraft] = useState(value);
+  const keyboard = useKeyboardField<HTMLInputElement>();
   useEffect(() => setDraft(value), [value]);
   useEffect(() => {
     if (draft === value) return;
@@ -166,7 +168,12 @@ function IdleTextInput({ value }: { value: string }) {
       placeholder="Hello, Miles"
       spellCheck={false}
       onChange={(e) => setDraft(e.target.value)}
-      onBlur={save}
+      onPointerDown={keyboard.onPointerDown}
+      onFocus={keyboard.onFocus}
+      onBlur={(e) => {
+        save();
+        keyboard.onBlur(e);
+      }}
       onKeyDown={(e) => {
         if (e.key === "Enter") (e.target as HTMLInputElement).blur();
       }}

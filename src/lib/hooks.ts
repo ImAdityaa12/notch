@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type FocusEvent, type PointerEvent } from "react";
+import { useIsland } from "../store/island";
+import { commands } from "./bridge";
 
 /** Current time, refreshed every `ms` while `active`. */
 export function useNow(ms: number, active = true) {
@@ -82,4 +84,40 @@ function toHsl(r: number, g: number, b: number): [number, number, number] {
   else if (max === g) h = (b - r) / d + 2;
   else h = (r - g) / d + 4;
   return [h * 60, s, l];
+}
+
+/** Props for a text field in the island. The island window never takes
+ *  focus, so keys would go to the app behind it: while the field is in use
+ *  the window takes the keyboard, and gives it back after. */
+export function useKeyboardField<T extends HTMLInputElement | HTMLTextAreaElement>() {
+  const holding = useRef(false);
+  const take = (el: T) => {
+    if (holding.current) return;
+    holding.current = true;
+    // Stay open while typing, even with the cursor off the island.
+    useIsland.getState().set({ picking: true });
+    // Focus again once the window is active, so the caret is in the field.
+    void commands.islandKeyboard(true).then(() => {
+      if (holding.current) el.focus();
+    });
+  };
+  const release = () => {
+    if (!holding.current) return;
+    holding.current = false;
+    useIsland.getState().set({ picking: false });
+    void commands.islandKeyboard(false);
+  };
+  // The panel can close while the field is in use.
+  useEffect(() => release, []);
+  return {
+    onPointerDown: (e: PointerEvent<T>) => take(e.currentTarget),
+    onFocus: (e: FocusEvent<T>) => take(e.currentTarget),
+    onBlur: (e: FocusEvent<T>) => {
+      const el = e.currentTarget;
+      // Taking focus can blur and refocus the field for a moment.
+      setTimeout(() => {
+        if (!(document.hasFocus() && document.activeElement === el)) release();
+      }, 0);
+    },
+  };
 }
