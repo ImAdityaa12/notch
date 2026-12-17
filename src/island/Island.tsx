@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { commands, inApp } from "../lib/bridge";
 import { cn } from "../lib/format";
 import { DownloadBubble, DownloadCompact } from "../modules/Downloads";
-import { MediaBubble, MediaCompact } from "../modules/NowPlaying";
+import { MediaBubble, MediaCompact, MediaWash } from "../modules/NowPlaying";
 import { TimerCompact, TimerRing } from "../modules/Timer";
 import {
   AlertView,
@@ -263,6 +263,7 @@ export function Island() {
               <div ref={bg} className="absolute inset-0 overflow-hidden rounded-[inherit]">
                 <GlassFill on={glass} />
                 <GifBackdrop mode={backdrop} still={still} />
+                <MediaWash on={view.kind === "media"} />
               </div>
               <div className="absolute inset-0 overflow-hidden rounded-[inherit]">
                 <AnimatePresence mode="popLayout" initial={false} onExitComplete={clean}>
