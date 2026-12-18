@@ -7,29 +7,34 @@
 //! (the window's own, else its packaged process's) is the app's id, or when
 //! its process runs the executable the app's shortcut starts.
 
-use std::mem::size_of;
+use std::{mem::size_of, path::Path};
 
 use windows::{
     core::{BOOL, PWSTR},
     Win32::{
-        Foundation::{CloseHandle, HANDLE, HWND, LPARAM},
+        Foundation::{CloseHandle, HANDLE, HWND, LPARAM, RECT},
         Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED},
         Storage::{EnhancedStorage::PKEY_AppUserModel_ID, Packaging::Appx::GetApplicationUserModelId},
         System::{
             Com::{CoTaskMemFree, StructuredStorage::PropVariantToStringAlloc},
             Threading::{
-                OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
-                PROCESS_QUERY_LIMITED_INFORMATION,
+                AttachThreadInput, GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW,
+                PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
             },
         },
         UI::{
-            Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_MOUSE},
+            Input::KeyboardAndMouse::{
+                SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
+                KEYEVENTF_KEYUP, VK_MENU,
+            },
             Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow},
             WindowsAndMessaging::{
-                EnumChildWindows, EnumWindows, GetClassNameW, GetForegroundWindow, GetWindow,
-                GetWindowLongW, GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic,
-                IsWindowVisible, SetForegroundWindow, ShowWindowAsync, GWL_EXSTYLE, GW_OWNER,
-                SW_MINIMIZE, SW_RESTORE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+                BringWindowToTop, EnumChildWindows, EnumWindows, GetClassNameW,
+                GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowRect,
+                GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+                SetForegroundWindow, ShowWindow, ShowWindowAsync, GWL_EXSTYLE, GW_OWNER,
+                SW_MINIMIZE, SW_RESTORE, SW_SHOW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
+                WS_EX_TOOLWINDOW,
             },
         },
     },
@@ -47,8 +52,38 @@ struct Win {
 impl Win {
     fn is(&self, t: &Target) -> bool {
         self.aumids.iter().any(|a| *a == t.id)
-            || (self.exe.is_some() && self.exe == t.exe)
+            || exe_matches(self.exe.as_deref(), t.exe.as_deref(), &t.id)
     }
+}
+
+fn exe_matches(win_exe: Option<&str>, target_exe: Option<&str>, target_id: &str) -> bool {
+    let (Some(w), Some(t)) = (win_exe, target_exe) else {
+        return false;
+    };
+    if w == t {
+        return true;
+    }
+    // Squirrel apps (like Discord) put a stub or Update.exe in the app root
+    // while the running process runs inside `app-<version>\`.
+    let wp = Path::new(w);
+    let tp = Path::new(t);
+    let (Some(w_dir), Some(t_dir), Some(w_file), Some(t_file)) = (
+        wp.parent(),
+        tp.parent(),
+        wp.file_name().and_then(|s| s.to_str()),
+        tp.file_name().and_then(|s| s.to_str()),
+    ) else {
+        return false;
+    };
+    let Some(w_parent) = w_dir.parent() else {
+        return false;
+    };
+    let w_folder = w_dir.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    if w_parent == t_dir && w_folder.starts_with("app-") {
+        return w_file == t_file
+            || (t_file == "update.exe" && target_id.starts_with("com.squirrel."));
+    }
+    false
 }
 
 /// The ids among `ids` that have a window open.
@@ -72,6 +107,19 @@ pub fn app_activate(id: String, toggle: bool) -> Result<(), String> {
         None => Vec::new(),
     };
     let Some(&top) = wins.first() else {
+        // Apps minimized to the system tray (like Discord) keep a hidden main
+        // window; restore it directly instead of re-invoking a launcher stub.
+        let hidden = match targets().lock().unwrap().get(&id).cloned() {
+            Some(t) => on_sta(move || {
+                hidden_windows().into_iter().find(|w| w.is(&t)).map(|w| w.hwnd)
+            })
+            .flatten(),
+            None => None,
+        };
+        if let Some(h) = hidden {
+            focus(h);
+            return Ok(());
+        }
         return app_launch(id);
     };
     let fg = unsafe { GetForegroundWindow() }.0 as isize;
@@ -99,27 +147,100 @@ fn focus(h: isize) {
     let w = hwnd(h);
     unsafe {
         if IsIconic(w).as_bool() {
-            let _ = ShowWindowAsync(w, SW_RESTORE);
+            let _ = ShowWindow(w, SW_RESTORE);
+        } else if !IsWindowVisible(w).as_bool() {
+            let _ = ShowWindow(w, SW_SHOW);
         }
         if SetForegroundWindow(w).as_bool() && GetForegroundWindow() == w {
             return;
         }
-        // The click went to the webview's process, not this one, so Windows
-        // may refuse the focus change. Input of our own lifts that.
-        let input = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
+        // Attach to the current foreground thread to gain foreground permission.
+        let fg = GetForegroundWindow();
+        let fg_tid = if !fg.is_invalid() { GetWindowThreadProcessId(fg, None) } else { 0 };
+        let cur_tid = GetCurrentThreadId();
+        let attached = fg_tid != 0 && fg_tid != cur_tid && AttachThreadInput(cur_tid, fg_tid, true).as_bool();
+        let _ = BringWindowToTop(w);
+        let _ = SetForegroundWindow(w);
+        if attached {
+            let _ = AttachThreadInput(cur_tid, fg_tid, false);
+        }
+        if GetForegroundWindow() == w {
+            return;
+        }
+        // The click went to the non-focusable webview (or an elevated app blocks
+        // AttachThreadInput): a synthetic Alt key-up lifts the foreground lock
+        // without opening a menu bar.
+        let input = INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VK_MENU,
+                    dwFlags: KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP,
+                    ..Default::default()
+                },
+            },
+        };
         SendInput(&[input], size_of::<INPUT>() as i32);
+        let _ = BringWindowToTop(w);
         let _ = SetForegroundWindow(w);
     }
 }
 
 /// Taskbar windows, front to back.
 fn windows() -> Vec<Win> {
+    enum_windows(on_taskbar)
+}
+
+/// Hidden main windows of apps minimized to the system tray.
+fn hidden_windows() -> Vec<Win> {
+    enum_windows(is_tray_window)
+}
+
+fn enum_windows(keep: fn(HWND) -> bool) -> Vec<Win> {
     let mut handles: Vec<HWND> = Vec::new();
     unsafe {
         let _ = EnumWindows(Some(collect), LPARAM(&mut handles as *mut Vec<HWND> as isize));
     }
     let me = std::process::id();
-    handles.into_iter().filter(|&h| on_taskbar(h)).filter_map(|h| describe(h, me)).collect()
+    handles.into_iter().filter(|&h| keep(h)).filter_map(|h| describe(h, me)).collect()
+}
+
+fn is_tray_window(h: HWND) -> bool {
+    unsafe {
+        if IsWindowVisible(h).as_bool() || GetWindowTextLengthW(h) == 0 {
+            return false;
+        }
+        let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+        let app_window = ex & WS_EX_APPWINDOW.0 != 0;
+        let owned = GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid());
+        if !app_window && (owned || ex & WS_EX_TOOLWINDOW.0 != 0) {
+            return false;
+        }
+        if ex & WS_EX_NOACTIVATE.0 != 0 {
+            return false;
+        }
+        let mut cloaked = 0u32;
+        let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, (&mut cloaked as *mut u32).cast(), 4);
+        if cloaked != 0 {
+            return false;
+        }
+        if matches!(
+            class(h).as_str(),
+            "Progman"
+                | "WorkerW"
+                | "Shell_TrayWnd"
+                | "Shell_SecondaryTrayWnd"
+                | "CabinetWClass"
+                | "MS_WebcheckMonitor"
+        ) {
+            return false;
+        }
+        let mut r = RECT::default();
+        if GetWindowRect(h, &mut r).is_err() {
+            return false;
+        }
+        (r.right - r.left) >= 200 && (r.bottom - r.top) >= 150
+    }
 }
 
 unsafe extern "system" fn collect(h: HWND, out: LPARAM) -> BOOL {

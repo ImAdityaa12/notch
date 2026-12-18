@@ -267,7 +267,9 @@ function Row({
       <div className="min-w-0 flex-1">
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1">
-            <p className="m-0 line-clamp-2 text-13 leading-[1.45] font-medium text-fg">{title}</p>
+            <p className="m-0 break-words whitespace-pre-line text-13 leading-[1.45] font-medium text-fg">
+              {title}
+            </p>
 
             {/* time, place, and how many times it happened */}
             <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-12 text-fg-muted">
@@ -301,7 +303,7 @@ function Row({
         </div>
 
         {n.body && (
-          <p className="m-0 mt-2 line-clamp-3 rounded-[10px] bg-raised-2 px-2.5 py-1.5 text-12 leading-[1.5] text-fg-2 group-hover/row:bg-raised-3">
+          <p className="m-0 mt-2 break-words whitespace-pre-line rounded-[10px] bg-raised-2 px-2.5 py-1.5 text-12 leading-[1.5] text-fg-2 group-hover/row:bg-raised-3">
             {n.body}
           </p>
         )}

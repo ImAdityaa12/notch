@@ -349,7 +349,14 @@ const events: Record<string, (payload: never) => void> = {
 
   "notifications://new": (n: Notice) =>
     store().raise(
-      { kind: "notification", app: n.app, title: n.title.trim(), body: n.body.trim(), icon: n.icon },
+      {
+        kind: "notification",
+        app: n.app,
+        appId: n.appId,
+        title: n.title.trim(),
+        body: n.body.trim(),
+        icon: n.icon,
+      },
       5000,
     ),
 };

@@ -169,7 +169,7 @@ export type Launch = { id: string; name: string; switched: boolean };
 export type Alert =
   | { kind: "battery-low"; id: number }
   | { kind: "timer-done"; id: number }
-  | { kind: "notification"; id: number; app: string; title: string; body: string; icon: string | null }
+  | { kind: "notification"; id: number; app: string; appId?: string | null; title: string; body: string; icon: string | null }
   | { kind: "download-done"; id: number; name: string; path: string; bytes: number }
   | { kind: "device"; id: number; deviceId: string; name: string; connected: boolean };
 
@@ -401,6 +401,22 @@ export function unseen(s: Pick<State, "notifications" | "notificationsSeenMs">) 
 export function noticeApps(apps: AppEntry[]) {
   const byId = new Map(apps.map((a) => [a.id.toLowerCase(), a]));
   const byName = new Map(apps.map((a) => [a.name.toLowerCase(), a]));
+  const prefixMatch = (appId: string) => {
+    const lower = appId.toLowerCase();
+    let best: AppEntry | undefined;
+    for (const a of apps) {
+      const id = a.id.toLowerCase();
+      if (
+        id &&
+        (lower.startsWith(`${id}.`) || lower.startsWith(`${id}_`) || lower.startsWith(`${id}!`)) &&
+        (!best || id.length > best.id.length)
+      ) {
+        best = a;
+      }
+    }
+    return best;
+  };
   return (n: Pick<Notice, "app" | "appId">): AppEntry | undefined =>
-    (n.appId ? byId.get(n.appId.toLowerCase()) : undefined) ?? byName.get(n.app.toLowerCase());
+    (n.appId ? byId.get(n.appId.toLowerCase()) ?? prefixMatch(n.appId) : undefined) ??
+    byName.get(n.app.toLowerCase());
 }

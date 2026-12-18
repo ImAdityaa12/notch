@@ -91,7 +91,9 @@ fn run(app: &AppHandle) -> Result<()> {
                     Some(k) => k.clone(),
                     None => match read(&n, id, &generic, &mut logos) {
                         Some(k) => {
-                            known.insert(id, k.clone());
+                            if k.icon.is_some() || crate::apps::is_ready() {
+                                known.insert(id, k.clone());
+                            }
                             k
                         }
                         None => continue,
@@ -132,15 +134,21 @@ fn read(
     let display = info.DisplayInfo().ok()?;
     let app = display.DisplayName().ok()?.to_string();
     let app_id = info.AppUserModelId().ok().map(|s| s.to_string()).filter(|s| !s.is_empty());
-    let icon = logos
-        .entry(app_id.clone().unwrap_or_else(|| app.clone()))
-        .or_insert_with(|| {
-            display
+    let key = app_id.clone().unwrap_or_else(|| app.clone());
+    let icon = match logos.get(&key) {
+        Some(cached) => cached.clone(),
+        None => {
+            let logo = display
                 .GetLogo(Size { Width: 64.0, Height: 64.0 })
                 .ok()
                 .and_then(|r| read_art(&r.into()).ok())
-        })
-        .clone();
+                .or_else(|| crate::apps::icon_for_notice(app_id.as_deref(), &app));
+            if logo.is_some() || crate::apps::is_ready() {
+                logos.insert(key, logo.clone());
+            }
+            logo
+        }
+    };
     let binding = n.Notification().ok()?.Visual().ok()?.GetBinding(generic).ok()?;
     let texts: Vec<String> = binding
         .GetTextElements()
@@ -149,7 +157,16 @@ fn read(
         .filter_map(|t| t.Text().ok().map(|s| s.to_string()))
         .collect();
     let title = texts.first().cloned().unwrap_or_default();
-    let body = texts.get(1..).map(|r| r.join(" ")).unwrap_or_default();
+    let body = texts
+        .get(1..)
+        .map(|r| {
+            r.iter()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default();
     // DateTime ticks are 100 ns since 1601; the UI wants Unix milliseconds.
     let at_ms = n
         .CreationTime()

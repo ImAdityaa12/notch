@@ -5,7 +5,11 @@
 
 use std::{
     collections::HashMap,
-    sync::{Mutex, OnceLock},
+    path::Path,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex, OnceLock,
+    },
     thread,
 };
 
@@ -29,7 +33,7 @@ use windows::{
                 SIGDN, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, SIIGBF_BIGGERSIZEOK,
                 SIIGBF_ICONONLY,
             },
-            WindowsAndMessaging::SW_SHOWNORMAL,
+            WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY, SW_SHOWNORMAL},
         },
     },
 };
@@ -50,12 +54,20 @@ fn icons() -> &'static Mutex<HashMap<String, Option<String>>> {
 }
 
 /// What a running window is matched against: the app's id (an AppUserModelID
-/// for packaged apps and for desktop apps whose shortcut sets one) and, for
-/// desktop apps, the executable its shortcut starts. Both lowercase.
+/// for packaged apps and for desktop apps whose shortcut sets one), its
+/// lowercase display name, and, for desktop apps, the executable its shortcut
+/// starts. All lowercase.
 #[derive(Clone)]
 pub struct Target {
     pub id: String,
+    pub name: String,
     pub exe: Option<String>,
+}
+
+static READY: AtomicBool = AtomicBool::new(false);
+
+pub fn is_ready() -> bool {
+    READY.load(Ordering::Acquire)
 }
 
 pub fn targets() -> &'static Mutex<HashMap<String, Target>> {
@@ -145,7 +157,11 @@ fn list() -> Result<Vec<App>> {
                 continue;
             };
             if keep(&id, &name) {
-                let target = Target { id: id.to_lowercase(), exe: exe(item, &id) };
+                let target = Target {
+                    id: id.to_lowercase(),
+                    name: name.to_lowercase(),
+                    exe: exe(item, &id),
+                };
                 found.insert(id.clone(), target);
                 out.push(App { id, name });
             }
@@ -154,6 +170,7 @@ fn list() -> Result<Vec<App>> {
     out.sort_by_key(|a| a.name.to_lowercase());
     out.dedup_by(|a, b| a.id == b.id);
     *targets().lock().unwrap() = found;
+    READY.store(true, Ordering::Release);
     Ok(out)
 }
 
@@ -179,6 +196,79 @@ pub fn app_icons(ids: Vec<String>) -> HashMap<String, String> {
 pub fn exe_icons(paths: Vec<String>) -> HashMap<String, String> {
     let paths = paths.into_iter().filter(|p| p.to_lowercase().ends_with(".exe")).collect();
     cached_icons(paths, |p| p.to_string())
+}
+
+/// Resolve an icon for a notification from its AppUserModelID or app name.
+/// Desktop apps (Chrome, Discord, etc.) often have no Toast logo in
+/// `UserNotificationListener`, so fall back to their Start menu / exe icon.
+pub fn icon_for_notice(app_id: Option<&str>, app_name: &str) -> Option<String> {
+    let app_id_lower = app_id.map(str::to_lowercase);
+    let app_name_lower = app_name.trim().to_lowercase();
+
+    let matched_id = {
+        let map = targets().lock().unwrap();
+        let by_exact_id = app_id_lower
+            .as_deref()
+            .and_then(|id| map.iter().find(|(_, t)| t.id == id).map(|(k, _)| k.clone()));
+        let by_prefix_id = by_exact_id.or_else(|| {
+            let id = app_id_lower.as_deref()?;
+            map.iter()
+                .filter(|(_, t)| {
+                    !t.id.is_empty()
+                        && (id.starts_with(&format!("{}.", t.id))
+                            || id.starts_with(&format!("{}_", t.id))
+                            || id.starts_with(&format!("{}!", t.id)))
+                })
+                .max_by_key(|(_, t)| t.id.len())
+                .map(|(k, _)| k.clone())
+        });
+        let by_name = by_prefix_id.or_else(|| {
+            if app_name_lower.is_empty() {
+                return None;
+            }
+            map.iter()
+                .find(|(_, t)| t.name == app_name_lower)
+                .map(|(k, _)| k.clone())
+        });
+        by_name.or_else(|| {
+            let id = app_id_lower.as_deref()?;
+            if !id.ends_with(".exe") {
+                return None;
+            }
+            let file = Path::new(id).file_name()?;
+            map.iter()
+                .find(|(_, t)| {
+                    t.exe.as_deref() == Some(id)
+                        || t.exe.as_deref().and_then(|p| Path::new(p).file_name()) == Some(file)
+                })
+                .map(|(k, _)| k.clone())
+        })
+    };
+
+    if let Some(id) = matched_id {
+        return cached_icons(vec![id.clone()], |k| format!("shell:AppsFolder\\{k}"))
+            .into_values()
+            .next();
+    }
+
+    if let Some(id) = app_id {
+        if let Some(path) = known_folder_path(id).filter(|p| Path::new(p).exists()) {
+            return cached_icons(vec![path], |p| p.to_string()).into_values().next();
+        }
+        // Only cache a direct AppsFolder hit if it succeeds, so profile AUMIDs
+        // don't poison the cache before `targets` finishes loading.
+        if let Some(png) = on_sta({
+            let parsing = format!("shell:AppsFolder\\{id}");
+            move || icon(&parsing).ok()
+        })
+        .flatten()
+        {
+            icons().lock().unwrap().insert(id.to_string(), Some(png.clone()));
+            return Some(png);
+        }
+    }
+
+    None
 }
 
 fn cached_icons(keys: Vec<String>, parsing: fn(&str) -> String) -> HashMap<String, String> {
@@ -282,6 +372,7 @@ pub fn app_launch(id: String) -> std::result::Result<(), String> {
     }
     let target = HSTRING::from(format!("shell:AppsFolder\\{id}"));
     let r = unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
         ShellExecuteW(None, &HSTRING::from("open"), &HSTRING::from("explorer.exe"), &target, PCWSTR::null(), SW_SHOWNORMAL)
     };
     if r.0 as isize <= 32 {

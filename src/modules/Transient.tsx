@@ -12,11 +12,12 @@ import {
   Mic,
   TimerOff,
 } from "lucide-react";
-import type { MouseEvent, ReactNode } from "react";
+import { useEffect, type MouseEvent, type ReactNode } from "react";
 import { Button, icon } from "../island/ui";
-import { commands } from "../lib/bridge";
+import { commands, loadAppIcons } from "../lib/bridge";
 import { bytes, cn, duration } from "../lib/format";
-import { useIsland } from "../store/island";
+import { useFittedIcon } from "../lib/iconFit";
+import { noticeApps, useIsland } from "../store/island";
 import { AppIcon } from "./Apps";
 import { BrightnessIcon, privacyLabel, VolumeIcon } from "./System";
 
@@ -172,11 +173,7 @@ export function AlertView() {
       break;
 
     case "notification":
-      tile = alert.icon ? (
-        <img src={alert.icon} alt="" draggable={false} className="size-7 object-contain" />
-      ) : (
-        <Bell {...icon} className="text-fg-2" />
-      );
+      tile = <AlertNoticeIcon src={alert.icon} app={alert.app} appId={alert.appId} />;
       title = alert.title || alert.app;
       detail = alert.title ? [alert.app, alert.body].filter(Boolean).join(" · ") : alert.body;
       break;
@@ -224,4 +221,45 @@ export function AlertView() {
       {actions && <span className="flex shrink-0 gap-2">{actions}</span>}
     </div>
   );
+}
+
+function AlertNoticeIcon({
+  src,
+  app,
+  appId,
+}: {
+  src: string | null;
+  app: string;
+  appId?: string | null;
+}) {
+  const apps = useIsland((s) => s.apps);
+  const matchedId = noticeApps(apps)({ app, appId })?.id;
+  const cached = useIsland((s) => (matchedId ? s.appIcons[matchedId] : undefined));
+  useEffect(() => {
+    if (!src && matchedId) loadAppIcons([matchedId]);
+  }, [src, matchedId]);
+  const raw = src ?? cached;
+  const fitted = useFittedIcon(raw);
+
+  if (fitted?.tile) {
+    return (
+      <img
+        src={fitted.url}
+        alt=""
+        draggable={false}
+        className="size-10 rounded-xl object-cover"
+      />
+    );
+  }
+  if (raw) {
+    return (
+      <img
+        src={fitted?.url ?? raw}
+        alt=""
+        draggable={false}
+        className="size-6 object-contain"
+      />
+    );
+  }
+  return <Bell {...icon} className="text-fg-2" />;
 }
