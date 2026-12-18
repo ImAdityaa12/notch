@@ -35,7 +35,7 @@ export function SettingsPanel() {
   const taken = !!hotkey && !hotkey.ok && hotkey.key === settings.paletteHotkey && !!hotkey.key;
 
   return (
-    <div className="flex flex-col gap-1">
+    <div className="-mx-1 flex max-h-[372px] flex-col gap-1 overflow-y-auto px-1 pb-0.5">
       <Row label="Open the island">
         <div className="flex gap-1">
           <Chip
@@ -106,7 +106,7 @@ export function SettingsPanel() {
         <HotkeyField value={settings.paletteHotkey} />
       </Row>
       {taken && (
-        <p className="-mt-1 mb-1 text-right text-12 text-fg-muted">
+        <p className="-mt-1 mb-1 shrink-0 text-right text-12 text-fg-muted">
           Another app already uses {settings.paletteHotkey}. Pick another
         </p>
       )}
@@ -118,8 +118,8 @@ export function SettingsPanel() {
         />
       </Row>
 
-      <div className="mt-2 mb-1 text-12 text-fg-muted">Show</div>
-      <div className="flex flex-wrap gap-1">
+      <div className="mt-2 mb-1 shrink-0 text-12 text-fg-muted">Show</div>
+      <div className="flex shrink-0 flex-wrap gap-1">
         {MODULES.map(([key, label]) => (
           <Chip
             key={key}
@@ -131,7 +131,7 @@ export function SettingsPanel() {
         ))}
       </div>
       {modules.notifications && access && access !== "allowed" && (
-        <p className="mt-2 text-12 text-fg-muted">
+        <p className="mt-2 shrink-0 text-12 text-fg-muted">
           {access === "denied"
             ? "Notification access is off in Windows privacy settings"
             : "Notifications need the packaged (MSIX) build of Notch"}
@@ -293,7 +293,7 @@ function HotkeyField({ value }: { value: string }) {
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex h-9 items-center justify-between">
+    <div className="flex h-9 shrink-0 items-center justify-between">
       <span className="text-13 text-fg">{label}</span>
       {children}
     </div>

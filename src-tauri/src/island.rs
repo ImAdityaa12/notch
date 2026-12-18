@@ -139,8 +139,12 @@ fn monitor_for(win: &WebviewWindow, pos: Option<&Position>) -> Option<Monitor> {
 /// center of the primary display. Does nothing if it is already there, so
 /// it is cheap to call on a timer to follow display changes.
 fn place(app: &AppHandle, win: &WebviewWindow) {
+    place_win(app, win, false);
+}
+
+fn place_win(app: &AppHandle, win: &WebviewWindow, force: bool) {
     let state = app.state::<IslandState>();
-    if state.dragging.load(Ordering::Relaxed) {
+    if !force && state.dragging.load(Ordering::Relaxed) {
         return;
     }
     let pos = settings::get(app).position;
@@ -179,8 +183,8 @@ pub fn reposition(app: &AppHandle) {
 
 /// Start moving the island with the mouse. The UI calls this once the
 /// pressed cursor has moved a few pixels, so a plain click still opens it.
-/// Windows runs the move; a watcher waits for the button to come up, then
-/// snaps and saves the new place.
+/// Tracks the cursor directly until the button comes up, then snaps and
+/// saves the new place.
 #[tauri::command]
 pub fn island_drag(app: AppHandle) {
     let state = app.state::<IslandState>();
@@ -191,30 +195,70 @@ pub fn island_drag(app: AppHandle) {
         state.dragging.store(false, Ordering::Relaxed);
         return;
     };
-    let _ = app.emit("island://dragging", true);
-    if win.start_dragging().is_err() {
+    let (Some(start_cursor), Ok(start_pos)) = (cursor(), win.outer_position()) else {
         state.dragging.store(false, Ordering::Relaxed);
-        let _ = app.emit("island://dragging", false);
+        return;
+    };
+    if !mouse_down() {
+        state.dragging.store(false, Ordering::Relaxed);
         return;
     }
+    let _ = app.emit("island://dragging", true);
     let app = app.clone();
     thread::spawn(move || {
-        // Give Windows a moment to take the mouse, then wait for release.
-        thread::sleep(Duration::from_millis(60));
+        let mut last = (start_pos.x, start_pos.y);
+        let mut last_glass = std::time::Instant::now();
         while mouse_down() {
-            thread::sleep(Duration::from_millis(16));
+            if let Some((cx, cy)) = cursor() {
+                let nx = start_pos.x + (cx - start_cursor.0);
+                let ny = start_pos.y + (cy - start_cursor.1);
+                if (nx, ny) != last {
+                    last = (nx, ny);
+                    move_window(&win, nx, ny);
+                    if last_glass.elapsed() >= Duration::from_millis(33) {
+                        last_glass = std::time::Instant::now();
+                        crate::glass::nudge();
+                    }
+                }
+            }
+            thread::sleep(Duration::from_millis(8));
         }
-        thread::sleep(Duration::from_millis(40));
-        finish_drag(&app, &win);
+        finish_drag(&app, &win, last);
     });
 }
 
-fn finish_drag(app: &AppHandle, win: &WebviewWindow) {
+#[cfg(windows)]
+fn move_window(win: &WebviewWindow, x: i32, y: i32) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+    };
+    if let Ok(hwnd) = win.hwnd() {
+        unsafe {
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                x,
+                y,
+                0,
+                0,
+                SWP_ASYNCWINDOWPOS | SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn move_window(win: &WebviewWindow, x: i32, y: i32) {
+    let _ = win.set_position(PhysicalPosition::new(x, y));
+}
+
+fn finish_drag(app: &AppHandle, win: &WebviewWindow, at: (i32, i32)) {
     let state = app.state::<IslandState>();
-    let saved = win.outer_position().ok().and_then(|at| {
-        // The display under the window's top center, else the primary.
+    let saved = (|| {
+        // The display under the pill's center, else the primary.
         let probe_scale = win.scale_factor().unwrap_or(1.0);
-        let cx = at.x as f64 + WIN_W * probe_scale / 2.0;
+        let cx = at.0 as f64 + WIN_W * probe_scale / 2.0;
+        let cy = at.1 as f64 + 24.0 * probe_scale;
         let m = win
             .available_monitors()
             .ok()?
@@ -223,15 +267,15 @@ fn finish_drag(app: &AppHandle, win: &WebviewWindow) {
                 let (p, s) = (m.position(), m.size());
                 cx >= p.x as f64
                     && cx < p.x as f64 + s.width as f64
-                    && at.y + 4 >= p.y
-                    && at.y < p.y + s.height as i32
+                    && cy >= p.y as f64
+                    && cy < p.y as f64 + s.height as f64
             })
             .or_else(|| win.primary_monitor().ok().flatten())?;
         let (mp, ms, scale) = (m.position(), m.size(), m.scale_factor());
         let half = WIN_W * scale / 2.0 / ms.width as f64;
-        let mut fx = ((at.x as f64 + WIN_W * scale / 2.0 - mp.x as f64) / ms.width as f64)
+        let mut fx = ((at.0 as f64 + WIN_W * scale / 2.0 - mp.x as f64) / ms.width as f64)
             .clamp(half, 1.0 - half);
-        let mut top = ((at.y - mp.y) as f64 / scale).clamp(0.0, (ms.height as f64 / scale - WIN_H).max(0.0));
+        let mut top = ((at.1 - mp.y) as f64 / scale).clamp(0.0, (ms.height as f64 / scale - WIN_H).max(0.0));
         if top < SNAP_TOP {
             top = 0.0;
         }
@@ -245,14 +289,14 @@ fn finish_drag(app: &AppHandle, win: &WebviewWindow) {
             }
         }
         Some(Some(Position { monitor: m.name().cloned().unwrap_or_default(), x: fx, y: top }))
-    });
-    // Forget where the window was, so placing it moves it to the snapped spot.
-    *state.placement.lock().unwrap() = None;
-    state.dragging.store(false, Ordering::Relaxed);
+    })();
     if let Some(pos) = saved {
         settings::set_position(app, pos);
     }
-    place(app, win);
+    // Forget where the window was, so placing it moves it to the snapped spot.
+    *state.placement.lock().unwrap() = None;
+    place_win(app, win, true);
+    state.dragging.store(false, Ordering::Relaxed);
     let _ = app.emit("island://dragging", false);
 }
 
@@ -381,7 +425,8 @@ fn spawn_cursor_watch(app: AppHandle) {
             if state.dragging.load(Ordering::Relaxed) {
                 continue;
             }
-            let now = !state.hidden.load(Ordering::Relaxed) && cursor_over_pill(&state);
+            let now = !state.hidden.load(Ordering::Relaxed)
+                && (cursor_over_pill(&state) || (inside && mouse_down()));
             if now != inside {
                 inside = now;
                 #[cfg(debug_assertions)]

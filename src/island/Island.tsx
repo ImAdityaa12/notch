@@ -66,6 +66,13 @@ const DRAG_START = 5;
 /** Controls keep their own press behavior; everything else moves the island. */
 const NO_DRAG = "button, a, input, textarea, select, [role=button], [role=slider], [role=tab], [data-no-drag]";
 
+function onScrollbar(e: ReactPointerEvent) {
+  const t = e.target as HTMLElement;
+  if (t.scrollHeight <= t.clientHeight && t.scrollWidth <= t.clientWidth) return false;
+  const r = t.getBoundingClientRect();
+  return e.clientX >= r.left + t.clientLeft + t.clientWidth || e.clientY >= r.top + t.clientTop + t.clientHeight;
+}
+
 // The window is transparent, and WebView2 sometimes leaves old pixels on
 // screen where a shrinking panel used to be (thin streaks beside the pill).
 // Giving the pill its own layer for two frames makes the compositor redraw
@@ -134,7 +141,7 @@ export function Island() {
       () => {
         const s = useIsland.getState();
         if (!state.hover && (s.dragOver || s.picking)) return;
-        if (state.hover && s.moving) return;
+        if (state.hover && (s.moving || press.current)) return;
         s.set({ open: state.hover });
       },
       state.hover ? OPEN_DELAY : CLOSE_DELAY,
@@ -229,24 +236,41 @@ export function Island() {
   // No breath under a GIF: the picture would stretch and show black at its ends.
   useBreath(bg, view.kind === "idle" && !still && !idleMedia, live);
 
-  // Press on the island (not on a control) and move to drag it somewhere
-  // else. A press that does not move stays a click.
+  // Press on the island (not on a control or scrollbar) and move to drag it
+  // somewhere else. A press that does not move stays a click.
   const press = useRef<{ x: number; y: number } | null>(null);
   const dragged = useRef(false);
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      const p = press.current;
+      if (!p) return;
+      if ((e.buttons & 1) === 0) {
+        press.current = null;
+        return;
+      }
+      if (Math.hypot(e.screenX - p.x, e.screenY - p.y) < DRAG_START) return;
+      press.current = null;
+      dragged.current = true;
+      commands.dragIsland();
+    };
+    const onUp = () => {
+      press.current = null;
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    window.addEventListener("blur", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      window.removeEventListener("blur", onUp);
+    };
+  }, []);
   const onPointerDown = (e: ReactPointerEvent) => {
-    if (e.button !== 0 || (e.target as Element).closest(NO_DRAG)) return;
+    if (e.button !== 0 || (e.target as Element).closest(NO_DRAG) || onScrollbar(e)) return;
     press.current = { x: e.screenX, y: e.screenY };
     dragged.current = false;
-  };
-  const onPointerMove = (e: ReactPointerEvent) => {
-    const p = press.current;
-    if (!p || Math.hypot(e.screenX - p.x, e.screenY - p.y) < DRAG_START) return;
-    press.current = null;
-    dragged.current = true;
-    commands.dragIsland();
-  };
-  const onPointerUp = () => {
-    press.current = null;
   };
 
   return (
@@ -269,9 +293,6 @@ export function Island() {
               }}
               onAnimationComplete={clean}
               onPointerDown={onPointerDown}
-              onPointerMove={onPointerMove}
-              onPointerUp={onPointerUp}
-              onPointerCancel={onPointerUp}
               onClick={() => {
                 if (dragged.current) {
                   dragged.current = false;
