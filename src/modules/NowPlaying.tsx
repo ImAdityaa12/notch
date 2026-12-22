@@ -71,7 +71,10 @@ export function MediaWash({ on }: { on: boolean }) {
   );
 }
 
-/** Four bars driven by the real output level: fast rise, slower fall. */
+/** Four bars driven by the real output level: fast rise, slower fall. Set
+ *  directly on each meter reading, with no CSS transition: a transition
+ *  restarted on every reading keeps the transparent window redrawing at
+ *  the display's full frame rate. */
 function Waveform({ color }: { color: string }) {
   const bars = useRef<(HTMLSpanElement | null)[]>([]);
 
@@ -79,7 +82,8 @@ function Waveform({ color }: { color: string }) {
     const shape = [0.55, 1, 0.75, 0.45];
     let level = 0;
     return onPeak((peak) => {
-      level = Math.max(peak, level * 0.75);
+      // Falls as fast as before at the meter's 15 readings a second.
+      level = Math.max(peak, level * 0.62);
       const base = Math.min(1, Math.sqrt(level) * 1.4);
       bars.current.forEach((el, i) => {
         if (!el) return;
@@ -98,7 +102,7 @@ function Waveform({ color }: { color: string }) {
           ref={(el) => {
             bars.current[i] = el;
           }}
-          className="h-4 w-[3px] rounded-full transition-transform duration-100 ease-linear"
+          className="h-4 w-[3px] rounded-full will-change-transform"
           style={{ background: color, transform: "scaleY(0.18)" }}
         />
       ))}

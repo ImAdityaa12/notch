@@ -101,26 +101,27 @@ pub fn apps_running(ids: Vec<String>) -> Vec<String> {
 #[tauri::command(async)]
 pub fn app_activate(id: String, toggle: bool) -> Result<(), String> {
     let target = targets().lock().unwrap().get(&id).cloned();
-    let wins: Vec<isize> = match target {
+    let wins: Vec<isize> = match target.clone() {
         Some(t) => on_sta(move || windows().into_iter().filter(|w| w.is(&t)).map(|w| w.hwnd).collect())
             .unwrap_or_default(),
         None => Vec::new(),
     };
     let Some(&top) = wins.first() else {
-        // Apps minimized to the system tray (like Discord) keep a hidden main
-        // window; restore it directly instead of re-invoking a launcher stub.
-        let hidden = match targets().lock().unwrap().get(&id).cloned() {
-            Some(t) => on_sta(move || {
-                hidden_windows().into_iter().find(|w| w.is(&t)).map(|w| w.hwnd)
-            })
-            .flatten(),
-            None => None,
-        };
-        if let Some(h) = hidden {
-            focus(h);
-            return Ok(());
+        // Apps closed to the system tray (like Discord) keep a hidden main
+        // window. Showing it from here leaves an Electron app frozen on its
+        // last frame, since the app never learns it is visible; starting the
+        // app again makes the running copy show the window itself, as the
+        // Start menu does. Windows may not let it take the focus, so bring
+        // the window to the front once it shows.
+        let in_tray = target.as_ref().is_some_and(|t| {
+            let t = t.clone();
+            on_sta(move || hidden_windows().iter().any(|w| w.is(&t))).unwrap_or(false)
+        });
+        app_launch(id)?;
+        if let (true, Some(t)) = (in_tray, target) {
+            crate::spawn("activate", move || focus_when_shown(t));
         }
-        return app_launch(id);
+        return Ok(());
     };
     let fg = unsafe { GetForegroundWindow() }.0 as isize;
     if wins.contains(&fg) {
@@ -137,6 +138,21 @@ pub fn app_activate(id: String, toggle: bool) -> Result<(), String> {
     }
     focus(top);
     Ok(())
+}
+
+/// Wait a few seconds for the app's window to show, then bring it to front.
+fn focus_when_shown(t: Target) {
+    for _ in 0..25 {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let t = t.clone();
+        let found = on_sta(move || windows().into_iter().find(|w| w.is(&t)).map(|w| w.hwnd)).flatten();
+        if let Some(h) = found {
+            if unsafe { GetForegroundWindow() }.0 as isize != h {
+                focus(h);
+            }
+            return;
+        }
+    }
 }
 
 fn hwnd(h: isize) -> HWND {

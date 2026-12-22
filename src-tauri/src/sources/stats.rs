@@ -131,7 +131,7 @@ pub fn set_stats(on: bool) {
 
 pub fn start(app: &AppHandle) {
     let app = app.clone();
-    thread::spawn(move || {
+    crate::spawn("stats", move || {
         let mut names = Names::default();
         loop {
             {

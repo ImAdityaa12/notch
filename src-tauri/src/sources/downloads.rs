@@ -47,7 +47,7 @@ struct Tracked {
 
 pub fn start(app: &AppHandle) {
     let app = app.clone();
-    thread::spawn(move || {
+    crate::spawn("downloads", move || {
         let Some(dir) = downloads_dir() else { return };
         let mut tracked: HashMap<PathBuf, Tracked> = HashMap::new();
         let mut last: Vec<Download> = Vec::new();

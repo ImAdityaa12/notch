@@ -50,8 +50,9 @@ export function GifBackdrop({ mode, still }: { mode: Backdrop; still: boolean })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [frames]);
 
+  const playing = visible && !still && !!frames && frames.bitmaps.length > 1;
   useTicker(
-    visible && !still && frames.bitmaps.length > 1,
+    playing,
     (t) => frames && draw(frameAt(frames, t)),
     () => {},
   );
@@ -69,7 +70,9 @@ export function GifBackdrop({ mode, still }: { mode: Backdrop; still: boolean })
         ref={canvas}
         width={frames?.w ?? 1}
         height={frames?.h ?? 1}
-        className="absolute inset-0 h-full w-full object-cover"
+        // Its own layer while playing, so a new frame does not repaint the
+        // glass and wash around it.
+        className={cn("absolute inset-0 h-full w-full object-cover", playing && "will-change-transform")}
       />
       <div
         className={cn(

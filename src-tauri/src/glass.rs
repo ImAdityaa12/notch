@@ -14,7 +14,6 @@ use std::{
         mpsc::{self, Sender},
         Mutex, OnceLock,
     },
-    thread,
     time::{Duration, SystemTime},
 };
 
@@ -89,7 +88,7 @@ pub fn start(app: &AppHandle) {
     let (tx, rx) = mpsc::channel();
     let _ = NUDGE.set(Mutex::new(tx));
     let app = app.clone();
-    thread::spawn(move || {
+    crate::spawn("glass", move || {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         }

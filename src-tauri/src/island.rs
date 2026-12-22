@@ -205,7 +205,7 @@ pub fn island_drag(app: AppHandle) {
     }
     let _ = app.emit("island://dragging", true);
     let app = app.clone();
-    thread::spawn(move || {
+    crate::spawn("drag", move || {
         let mut last = (start_pos.x, start_pos.y);
         let mut last_glass = std::time::Instant::now();
         while mouse_down() {
@@ -405,7 +405,7 @@ fn mouse_down() -> bool {
 }
 
 fn spawn_cursor_watch(app: AppHandle) {
-    thread::spawn(move || {
+    crate::spawn("cursor", move || {
         let Some(win) = app.get_webview_window(LABEL) else {
             return;
         };

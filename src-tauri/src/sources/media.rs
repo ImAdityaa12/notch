@@ -3,8 +3,7 @@
 
 use std::{
     sync::{mpsc, Mutex},
-    thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -26,11 +25,21 @@ use crate::bus::publish;
 
 pub enum Msg {
     Refresh,
+    /// The player changed the title, artist or artwork.
+    Props,
     Toggle,
     Next,
     Prev,
     Seek(f64),
 }
+
+/// How long to wait for an event before looking again.
+const POLL: Duration = Duration::from_millis(2000);
+
+/// How long after a track change the artwork is read again on every look.
+/// Browsers publish the new title first and the new picture a moment later,
+/// so the first read can return the previous track's picture.
+const ART_SETTLE: Duration = Duration::from_secs(8);
 
 pub struct MediaTx(Mutex<mpsc::Sender<Msg>>);
 
@@ -71,19 +80,26 @@ struct MediaState {
     /// Unix time in ms when `position_ms` was true. The UI moves the
     /// position forward from here while playing.
     updated_at_ms: f64,
-    art: Option<String>,
     can_prev: bool,
     can_next: bool,
     can_seek: bool,
 }
 
-/// Artwork is read once per track. Some players publish the title before the
-/// picture, so a missing picture is retried a few times.
-#[derive(Default)]
+/// The artwork of the current track. It is read again when the player
+/// reports new properties and for a short while after the track changes,
+/// because some players publish the title before the picture; a missing
+/// picture is also retried a few times.
 struct ArtCache {
     key: String,
     art: Option<String>,
     tries: u8,
+    since: Instant,
+}
+
+impl Default for ArtCache {
+    fn default() -> Self {
+        Self { key: String::new(), art: None, tries: 0, since: Instant::now() }
+    }
 }
 
 /// Event subscriptions on the session being shown.
@@ -106,7 +122,7 @@ pub fn start(app: &AppHandle) {
     let (tx, rx) = mpsc::channel();
     app.manage(MediaTx(Mutex::new(tx.clone())));
     let app = app.clone();
-    thread::spawn(move || {
+    crate::spawn("media", move || {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }
@@ -134,21 +150,27 @@ fn run(app: &AppHandle, tx: mpsc::Sender<Msg>, rx: mpsc::Receiver<Msg>) -> Resul
     let mut cache = ArtCache::default();
     let mut last = MediaState::default();
     let mut first = true;
+    // The artwork goes to the UI on its own, only when it changes: it is a
+    // data URL of up to several MB, and the state changes every time the
+    // player reports its position.
+    let mut last_art: Option<Option<String>> = None;
 
     loop {
-        // Wake on any event, or every second to stay in sync.
+        // Wake on any event, or now and then to stay in sync with players
+        // that report little.
         let mut msgs = Vec::new();
-        if let Ok(m) = rx.recv_timeout(Duration::from_millis(1000)) {
+        if let Ok(m) = rx.recv_timeout(POLL) {
             msgs.push(m);
         }
         msgs.extend(rx.try_iter());
 
         let current = pick(&manager, watched.as_ref().map(|w| w.id.as_str()));
+        let props_changed = msgs.iter().any(|m| matches!(m, Msg::Props));
 
         for msg in msgs {
             let Some(s) = current.as_ref() else { break };
             let _ = match msg {
-                Msg::Refresh => Ok(()),
+                Msg::Refresh | Msg::Props => Ok(()),
                 Msg::Toggle => s.TryTogglePlayPauseAsync().map(|_| ()),
                 Msg::Next => s.TrySkipNextAsync().map(|_| ()),
                 Msg::Prev => s.TrySkipPreviousAsync().map(|_| ()),
@@ -171,9 +193,14 @@ fn run(app: &AppHandle, tx: mpsc::Sender<Msg>, rx: mpsc::Receiver<Msg>) -> Resul
         }
 
         let state = match &current {
-            Some(s) => read(s, &mut cache).unwrap_or_default(),
+            Some(s) => read(s, &mut cache, props_changed).unwrap_or_default(),
             None => MediaState::default(),
         };
+        let art = if state.has_session { cache.art.as_deref() } else { None };
+        if last_art.as_ref().map(|a| a.as_deref()) != Some(art) {
+            publish(app, "media://art", &art);
+            last_art = Some(art.map(str::to_owned));
+        }
         if first || state != last {
             publish(app, "media://state", &state);
             last = state;
@@ -208,7 +235,7 @@ fn pick(manager: &SessionManager, shown: Option<&str>) -> Option<Session> {
 fn watch(s: &Session, id: String, tx: &mpsc::Sender<Msg>) -> Result<Watched> {
     let t = tx.clone();
     let a = s.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| {
-        let _ = t.send(Msg::Refresh);
+        let _ = t.send(Msg::Props);
         Ok(())
     }))?;
     let t = tx.clone();
@@ -224,7 +251,7 @@ fn watch(s: &Session, id: String, tx: &mpsc::Sender<Msg>) -> Result<Watched> {
     Ok(Watched { id, session: s.clone(), tokens: [a, b, c] })
 }
 
-fn read(s: &Session, cache: &mut ArtCache) -> Result<MediaState> {
+fn read(s: &Session, cache: &mut ArtCache, props_changed: bool) -> Result<MediaState> {
     let props = s.TryGetMediaPropertiesAsync()?.join()?;
     let info = s.GetPlaybackInfo()?;
     let controls = info.Controls()?;
@@ -236,11 +263,15 @@ fn read(s: &Session, cache: &mut ArtCache) -> Result<MediaState> {
 
     let key = format!("{app}\u{1}{title}\u{1}{artist}");
     if key != cache.key {
-        *cache = ArtCache { key, art: None, tries: 0 };
+        *cache = ArtCache { key, ..Default::default() };
     }
-    if cache.art.is_none() && cache.tries < 5 {
-        cache.tries += 1;
-        cache.art = props.Thumbnail().ok().and_then(|r| read_art(&r).ok());
+    let retry = cache.art.is_none() && cache.tries < 5;
+    if retry || props_changed || cache.since.elapsed() < ART_SETTLE {
+        cache.tries = cache.tries.saturating_add(1);
+        // Keep the picture we have if this read fails.
+        if let Some(art) = props.Thumbnail().ok().and_then(|r| read_art(&r).ok()) {
+            cache.art = Some(art);
+        }
     }
 
     let ticks_to_ms = |t: i64| t as f64 / 10_000.0;
@@ -260,7 +291,6 @@ fn read(s: &Session, cache: &mut ArtCache) -> Result<MediaState> {
         position_ms: ticks_to_ms(timeline.Position()?.Duration - start).max(0.0),
         duration_ms: ticks_to_ms(end - start).max(0.0),
         updated_at_ms,
-        art: cache.art.clone(),
         can_prev: controls.IsPreviousEnabled()?,
         can_next: controls.IsNextEnabled()?,
         can_seek: controls.IsPlaybackPositionEnabled()? && end > start,

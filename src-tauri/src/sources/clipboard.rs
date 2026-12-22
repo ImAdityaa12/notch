@@ -120,7 +120,7 @@ pub fn clear() {
 pub fn start(app: &AppHandle) {
     let _ = APP.set(app.clone());
     send();
-    thread::spawn(|| unsafe {
+    crate::spawn("clipboard", || unsafe {
         let Ok(module) = GetModuleHandleW(None) else { return };
         let class = WNDCLASSW {
             lpfnWndProc: Some(wndproc),

@@ -5,7 +5,6 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc, Mutex,
     },
-    thread,
     time::{Duration, Instant},
 };
 
@@ -69,7 +68,7 @@ pub fn start(app: &AppHandle) {
     let (tx, rx) = mpsc::channel();
     app.manage(AudioTx(Mutex::new(tx)));
     let app = app.clone();
-    thread::spawn(move || {
+    crate::spawn("audio", move || {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }
@@ -88,7 +87,9 @@ fn run(app: &AppHandle, rx: mpsc::Receiver<Cmd>) -> Result<()> {
 
     loop {
         let meter_on = METER.load(Ordering::Relaxed);
-        let wait = Duration::from_millis(if meter_on { 40 } else { 100 });
+        // The meter only drives four small bars: 15 readings a second is
+        // smooth enough, and each reading is a frame the webview draws.
+        let wait = Duration::from_millis(if meter_on { 66 } else { 100 });
         let cmd = rx.recv_timeout(wait).ok();
 
         // Follow the default output device as it changes (headphones in, out).

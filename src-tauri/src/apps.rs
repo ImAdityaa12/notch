@@ -90,7 +90,7 @@ pub fn on_sta<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Opti
 
 pub fn setup(app: &AppHandle) {
     let app = app.clone();
-    thread::spawn(move || {
+    crate::spawn("apps", move || {
         let list = on_sta(|| list().unwrap_or_default()).unwrap_or_default();
         publish(&app, "apps://list", &list);
     });

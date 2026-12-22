@@ -14,6 +14,12 @@ use tauri::{
     AppHandle, Emitter,
 };
 
+/// Start a long-lived background thread with a name, so a profiler or Task
+/// Manager's details can tell which source is busy.
+pub(crate) fn spawn<F: FnOnce() + Send + 'static>(name: &str, f: F) {
+    let _ = std::thread::Builder::new().name(format!("notch-{name}")).spawn(f);
+}
+
 pub fn run() {
     tauri::Builder::default()
         // A second launch opens the settings of the running copy instead of

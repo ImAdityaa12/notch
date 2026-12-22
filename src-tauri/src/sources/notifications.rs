@@ -8,7 +8,7 @@
 use std::{
     collections::{HashMap, HashSet},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde::Serialize;
@@ -28,6 +28,11 @@ use crate::{bus::publish, settings, sources::media::read_art};
 
 /// How many notifications the panel lists, newest first.
 const KEEP: usize = 40;
+/// How often to look for new notifications while the PC is in use.
+const POLL: Duration = Duration::from_secs(3);
+/// ...and while nobody has touched it for a minute, or the island is hidden.
+const QUIET_POLL: Duration = Duration::from_secs(15);
+const QUIET_AFTER_MS: u32 = 60_000;
 
 #[derive(Serialize, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -44,7 +49,7 @@ struct Notice {
 
 pub fn start(app: &AppHandle) {
     let app = app.clone();
-    thread::spawn(move || {
+    crate::spawn("notifications", move || {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }
@@ -120,7 +125,24 @@ fn run(app: &AppHandle) -> Result<()> {
             last = None;
             seen = None;
         }
-        thread::sleep(Duration::from_millis(1500));
+        wait(app);
+    }
+}
+
+/// Windows has no working change event for an unpackaged listener, so the
+/// list is polled. Each fetch costs about 40 ms of CPU here (and more in the
+/// notification service) with a few dozen notifications in the center, so
+/// it runs every few seconds while someone is using the PC and rarely while
+/// they are away or the island is hidden. Checked often, so coming back
+/// catches up within a second.
+fn wait(app: &AppHandle) {
+    let start = Instant::now();
+    loop {
+        thread::sleep(Duration::from_millis(500));
+        let quiet = crate::island::is_hidden(app) || crate::sources::system::idle_ms() > QUIET_AFTER_MS;
+        if start.elapsed() >= if quiet { QUIET_POLL } else { POLL } {
+            return;
+        }
     }
 }
 

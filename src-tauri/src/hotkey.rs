@@ -9,7 +9,6 @@
 
 use std::{
     sync::atomic::{AtomicU32, Ordering},
-    thread,
 };
 
 use serde::Serialize;
@@ -46,7 +45,7 @@ struct Status {
 
 pub fn setup(app: &AppHandle) {
     let app = app.clone();
-    thread::spawn(move || unsafe {
+    crate::spawn("hotkey", move || unsafe {
         let mut msg = MSG::default();
         // Make the thread's message queue before anyone posts to it.
         let _ = PeekMessageW(&mut msg, None, WM_APP, WM_APP, PM_NOREMOVE);

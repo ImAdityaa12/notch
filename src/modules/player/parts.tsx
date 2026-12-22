@@ -33,142 +33,6 @@ export function formatTime(seconds: number): string {
   return `${mins}:${secs < 10 ? "0" : ""}${secs}`;
 }
 
-// --- dither.frag.ts ---
-/**
- * Ordered 8x8 Bayer WebGL fragment shader for MusicPlayer.
- * Kept as a TS string export alongside `dither.frag.glsl` so both Vite and Next.js
- * App Router/Turbopack bundle it with zero extra loader configuration.
- */
-export const DITHER_FRAG_SHADER = /* glsl */ `
-precision mediump float;
-
-uniform vec2 u_resolution;
-uniform float u_cell;
-uniform vec3 u_color;
-uniform float u_bias;
-uniform float u_dissolve;
-uniform float u_hasOld;
-uniform float u_hasNew;
-uniform float u_aspectOld;
-uniform float u_aspectNew;
-uniform vec2 u_thumbCenter;
-uniform float u_shockProgress;
-uniform float u_shockActive;
-uniform vec2 u_shockOrigin;
-uniform float u_shockWidth;
-uniform float u_shockMaxRadius;
-
-uniform sampler2D u_texOld;
-uniform sampler2D u_texNew;
-
-// Pure GLSL ES 1.00 8x8 Bayer matrix (no bitwise XOR, works in WebGL1 and WebGL2).
-float bayer2(vec2 p) {
-  vec2 c = floor(mod(p, 2.0));
-  return mod(c.x * 2.0 + c.y * 3.0, 4.0);
-}
-
-float bayer8(vec2 p) {
-  float b0 = bayer2(p);
-  float b1 = bayer2(floor(p * 0.5));
-  float b2 = bayer2(floor(p * 0.25));
-  return (b2 * 16.0 + b1 * 4.0 + b0 + 0.5) / 64.0;
-}
-
-float hash12(vec2 p) {
-  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-  p3 += dot(p3, p3.yzx + 33.33);
-  return fract((p3.x + p3.y) * p3.z);
-}
-
-float luminance(vec3 c) {
-  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-  l = pow(max(l, 0.0), 0.9);
-  return clamp((l - 0.5) * 1.25 + 0.5, 0.0, 1.0);
-}
-
-// Cover-fit UV anchored so the figure sits behind the header.
-vec2 coverUv(vec2 uv, vec2 res, float texAspect) {
-  float cardAspect = res.x / max(res.y, 1.0);
-  vec2 scaled = uv;
-  if (cardAspect > texAspect) {
-    float ratio = texAspect / cardAspect;
-    scaled.y = uv.y * ratio;
-  } else {
-    float ratio = cardAspect / max(texAspect, 0.01);
-    scaled.x = (uv.x - 0.5) * ratio + 0.5;
-  }
-  return clamp(scaled, 0.0, 1.0);
-}
-
-void main() {
-  vec2 frag = vec2(gl_FragCoord.x, u_resolution.y - gl_FragCoord.y);
-  vec2 cellIdx = floor(frag / u_cell);
-  vec2 cellCenter = (cellIdx + 0.5) * u_cell;
-  vec2 uv = clamp(cellCenter / u_resolution, 0.0, 1.0);
-
-  // Vertical alpha mask: 1.0 at 0%, 0.85 at 30%, 0.25 at 55%, 0.0 at 70%.
-  float vMask = 1.0;
-  if (uv.y > 0.55) {
-    vMask = mix(0.25, 0.0, smoothstep(0.55, 0.70, uv.y));
-  } else if (uv.y > 0.30) {
-    vMask = mix(0.85, 0.25, smoothstep(0.30, 0.55, uv.y));
-  } else {
-    vMask = mix(1.0, 0.85, smoothstep(0.0, 0.30, uv.y));
-  }
-  if (vMask <= 0.001) {
-    gl_FragColor = vec4(0.0);
-    return;
-  }
-
-  float bayer = bayer8(cellIdx);
-  float noiseL = 0.22 + 0.28 * hash12(cellIdx);
-
-  vec2 uvOld = coverUv(uv, u_resolution, u_aspectOld);
-  vec2 uvNew = coverUv(uv, u_resolution, u_aspectNew);
-
-  vec3 rgbOld = u_hasOld > 0.5 ? texture2D(u_texOld, uvOld).rgb : u_color;
-  vec3 rgbNew = u_hasNew > 0.5 ? texture2D(u_texNew, uvNew).rgb : u_color;
-
-  float lumOld = u_hasOld > 0.5 ? luminance(rgbOld) : noiseL;
-  float lumNew = u_hasNew > 0.5 ? luminance(rgbNew) : noiseL;
-
-  float radial = length(cellCenter - u_thumbCenter) / max(length(u_resolution), 1.0);
-  float threshold = 0.7 * clamp(radial * 1.15, 0.0, 1.0) + 0.3 * bayer;
-  float mixFactor = smoothstep(threshold - 0.08, threshold + 0.08, u_dissolve);
-  float L = mix(lumOld, lumNew, mixFactor);
-  vec3 artRgb = mix(rgbOld, rgbNew, mixFactor);
-
-  // Boost color richness slightly so colorful album art reads vividly in fine dots.
-  float artGray = dot(artRgb, vec3(0.299, 0.587, 0.114));
-  vec3 dotColor = clamp(mix(vec3(artGray), artRgb, 1.28), 0.0, 1.0);
-  if (u_hasNew < 0.5 && u_hasOld < 0.5) {
-    dotColor = u_color;
-  }
-
-  float shockBias = 0.0;
-  if (u_shockActive > 0.5) {
-    float dist = length(cellCenter - u_shockOrigin);
-    float ringPos = u_shockProgress * u_shockMaxRadius;
-    float ringDist = abs(dist - ringPos);
-    float ring = exp(-(ringDist * ringDist) / (2.0 * u_shockWidth * u_shockWidth * 0.25));
-    shockBias = 0.5 * ring * (1.0 - u_shockProgress);
-  }
-
-  float totalBias = u_bias + shockBias;
-  float eps = 0.08;
-  float radius = 0.46 * u_cell * smoothstep(-eps, eps, L + totalBias - bayer);
-
-  float d = length(frag - cellCenter);
-  float aa = 0.65;
-  float circle = 1.0 - smoothstep(radius - aa, radius + aa, d);
-
-  float maxAlpha = (u_hasNew < 0.5 && u_hasOld < 0.5) ? 0.08 : 0.42;
-  float alpha = circle * vMask * maxAlpha;
-
-  gl_FragColor = vec4(dotColor * alpha, alpha);
-}
-`;
-
 // --- useRafLoop.ts ---
 /**
  * Callback signature for shared-loop subscribers.
@@ -202,6 +66,9 @@ export interface SharedRafController {
  * - Pauses when `document.hidden` or when the player is off-screen.
  * - Includes an adaptive frame-time governor (steps down after 2s over budget).
  */
+/** Frame rate of the player's shared animation loop. */
+const PLAYER_FPS = 30;
+
 export function useRafLoop(containerRef: React.RefObject<HTMLElement | null>): SharedRafController {
   const subscribersRef = React.useRef<Map<string, RafSubscriber>>(new Map());
   const qualityListenersRef = React.useRef<Set<(q: AdaptiveQualityState) => void>>(new Set());
@@ -239,12 +106,19 @@ export function useRafLoop(containerRef: React.RefObject<HTMLElement | null>): S
         lastTimeRef.current = 0;
         return;
       }
+      // Run the player at most at PLAYER_FPS: on a 120 Hz panel every frame
+      // of the transparent window costs the GPU process, and the dots and
+      // canvases here read as smooth at 30.
+      if (lastTimeRef.current && nowMs - lastTimeRef.current < 1000 / PLAYER_FPS - 2) {
+        rafIdRef.current = requestAnimationFrame(tick);
+        return;
+      }
 
       const prev = lastTimeRef.current || nowMs;
       const rawDt = Math.max(0, (nowMs - prev) / 1000);
       lastTimeRef.current = nowMs;
-      // Clamp dt for stability across tab switches while keeping 60Hz/120Hz identical.
-      const dt = Math.min(rawDt, 1 / 30);
+      // Clamp dt for stability across tab switches; two frames at most.
+      const dt = Math.min(rawDt, 2 / PLAYER_FPS);
 
       const frameStart = typeof performance !== "undefined" ? performance.now() : nowMs;
       let keepAlive = false;
@@ -256,7 +130,7 @@ export function useRafLoop(containerRef: React.RefObject<HTMLElement | null>): S
       const frameCost = (typeof performance !== "undefined" ? performance.now() : nowMs) - frameStart;
 
       // Adaptive governor: if frame work or cadence stays over budget for 2s, step down cleanly.
-      if (rawDt > 0 && (rawDt > 0.022 || frameCost > 10)) {
+      if (rawDt > 0 && (rawDt > 1.5 / PLAYER_FPS || frameCost > 10)) {
         overBudgetMsRef.current += rawDt * 1000;
         if (overBudgetMsRef.current >= 2000) {
           overBudgetMsRef.current = 0;
@@ -579,12 +453,16 @@ export function syntheticSpectrum(t: number, out: Float32Array): void {
 }
 
 // --- DitherBackground.tsx ---
-const VERT_SHADER = /* glsl */ `
-attribute vec2 a_pos;
-void main() {
-  gl_Position = vec4(a_pos, 0.0, 1.0);
-}
-`;
+//
+// The album art as an ordered 8x8 Bayer dot screen behind the player.
+//
+// This was a WebGL fragment shader. A WebGL context in WebView2 makes the GPU
+// process set up about 220 MB that it keeps after the context is lost, for
+// as long as the app runs, and the panel made a new context each time it
+// opened. A dot per cell is little work, so it is now drawn on the CPU into a
+// 2D canvas: the per-cell values that depend only on the art and the size are
+// computed once, and a frame only works out each dot's radius and writes its
+// pixels. Same math as the shader, same look.
 
 function parseHexColor(hex: string): [number, number, number] {
   const [r, g, b] = parseHexRgb(hex);
@@ -619,55 +497,297 @@ export interface DitherBackgroundProps {
   raf: SharedRafController;
 }
 
-interface GlState {
-  gl: WebGLRenderingContext | WebGL2RenderingContext;
-  program: WebGLProgram;
-  buffer: WebGLBuffer | null;
-  texOld: WebGLTexture | null;
-  texNew: WebGLTexture | null;
-  uniforms: Record<string, WebGLUniformLocation | null>;
+/** The artwork, downscaled to at most 128 px, as RGB in 0..1. */
+interface ArtPixels {
+  w: number;
+  h: number;
+  rgb: Float32Array;
+  aspect: number;
 }
 
-function compileShader(
-  gl: WebGLRenderingContext | WebGL2RenderingContext,
-  type: number,
-  src: string
-): { shader: WebGLShader | null; log: string | null } {
-  const shader = gl.createShader(type);
-  if (!shader) return { shader: null, log: "createShader returned null" };
-  gl.shaderSource(shader, src);
-  gl.compileShader(shader);
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    const log = gl.getShaderInfoLog(shader) || "unknown compile error";
-    console.warn("[MusicPlayer] Shader compile log:", log);
-    gl.deleteShader(shader);
-    return { shader: null, log };
+/** Everything about the cells that only changes with the art or the size. */
+interface CellGrid {
+  pxW: number;
+  pxH: number;
+  cell: number;
+  cols: number;
+  rows: number;
+  /** First pixel column/row of each cell column/row, plus one past the end. */
+  colStart: Int32Array;
+  rowStart: Int32Array;
+  vMask: Float32Array;
+  bayer: Float32Array;
+  /** Dissolve threshold: radial distance from the thumbnail plus Bayer. */
+  threshold: Float32Array;
+  noiseL: Float32Array;
+  /** Per cell, sampled from the old and the new art (3 floats each). */
+  rgbOld: Float32Array;
+  rgbNew: Float32Array;
+  lumOld: Float32Array;
+  lumNew: Float32Array;
+  /** Which art the samples came from, to know when to sample again. */
+  artOld: ArtPixels | null;
+  artNew: ArtPixels | null;
+  thumbX: number;
+  thumbY: number;
+  image: ImageData;
+}
+
+function smoothstep(e0: number, e1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
+}
+
+function bayer2(x: number, y: number): number {
+  return ((x & 1) * 2 + (y & 1) * 3) % 4;
+}
+
+/** The shader's 8x8 Bayer value for a cell, in 0..1. */
+function bayer8(x: number, y: number): number {
+  return (bayer2(x >> 2, y >> 2) * 16 + bayer2(x >> 1, y >> 1) * 4 + bayer2(x, y) + 0.5) / 64;
+}
+
+function fract(v: number): number {
+  return v - Math.floor(v);
+}
+
+/** The shader's hash12, a stable pseudo-random value per cell. */
+function hash12(x: number, y: number): number {
+  let a = fract(x * 0.1031);
+  let b = fract(y * 0.1031);
+  let c = fract(x * 0.1031);
+  const d = a * (b + 33.33) + b * (c + 33.33) + c * (a + 33.33);
+  a += d;
+  b += d;
+  c += d;
+  return fract((a + b) * c);
+}
+
+function luminance(r: number, g: number, b: number): number {
+  let l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  l = Math.pow(Math.max(l, 0), 0.9);
+  return Math.max(0, Math.min(1, (l - 0.5) * 1.25 + 0.5));
+}
+
+/** Bilinear, clamped sample of the art at uv, as the GPU's LINEAR filter. */
+function sampleArt(art: ArtPixels, u: number, v: number, out: Float32Array, at: number) {
+  const fx = Math.max(0, Math.min(art.w - 1, u * art.w - 0.5));
+  const fy = Math.max(0, Math.min(art.h - 1, v * art.h - 0.5));
+  const x0 = Math.floor(fx);
+  const y0 = Math.floor(fy);
+  const x1 = Math.min(art.w - 1, x0 + 1);
+  const y1 = Math.min(art.h - 1, y0 + 1);
+  const tx = fx - x0;
+  const ty = fy - y0;
+  const p = art.rgb;
+  for (let k = 0; k < 3; k += 1) {
+    const a = p[(y0 * art.w + x0) * 3 + k];
+    const b = p[(y0 * art.w + x1) * 3 + k];
+    const c = p[(y1 * art.w + x0) * 3 + k];
+    const d = p[(y1 * art.w + x1) * 3 + k];
+    out[at + k] = (a + (b - a) * tx) * (1 - ty) + (c + (d - c) * tx) * ty;
   }
-  return { shader, log: null };
 }
 
-function createPlaceholderTexture(
-  gl: WebGLRenderingContext | WebGL2RenderingContext
-): WebGLTexture | null {
-  const tex = gl.createTexture();
-  if (!tex) return null;
-  gl.bindTexture(gl.TEXTURE_2D, tex);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texImage2D(
-    gl.TEXTURE_2D,
-    0,
-    gl.RGBA,
-    1,
-    1,
-    0,
-    gl.RGBA,
-    gl.UNSIGNED_BYTE,
-    new Uint8Array([0, 0, 0, 255])
-  );
-  return tex;
+/** Cover-fit, anchored so the figure sits behind the header. */
+function coverU(u: number, cardAspect: number, texAspect: number): number {
+  if (cardAspect > texAspect) return Math.max(0, Math.min(1, u));
+  const ratio = cardAspect / Math.max(texAspect, 0.01);
+  return Math.max(0, Math.min(1, (u - 0.5) * ratio + 0.5));
+}
+
+function coverV(v: number, cardAspect: number, texAspect: number): number {
+  if (cardAspect > texAspect) return Math.max(0, Math.min(1, v * (texAspect / cardAspect)));
+  return Math.max(0, Math.min(1, v));
+}
+
+function sampleAll(grid: CellGrid, art: ArtPixels | null, rgb: Float32Array, lum: Float32Array) {
+  if (!art) return;
+  const aspect = grid.pxW / Math.max(grid.pxH, 1);
+  for (let cy = 0, i = 0; cy < grid.rows; cy += 1) {
+    const v = Math.max(0, Math.min(1, ((cy + 0.5) * grid.cell) / grid.pxH));
+    for (let cx = 0; cx < grid.cols; cx += 1, i += 1) {
+      if (grid.vMask[i] <= 0.001) continue;
+      const u = Math.max(0, Math.min(1, ((cx + 0.5) * grid.cell) / grid.pxW));
+      sampleArt(art, coverU(u, aspect, art.aspect), coverV(v, aspect, art.aspect), rgb, i * 3);
+      lum[i] = luminance(rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]);
+    }
+  }
+}
+
+function buildGrid(pxW: number, pxH: number, cell: number, thumbX: number, thumbY: number): CellGrid {
+  const cols = Math.ceil(pxW / cell);
+  const rows = Math.ceil(pxH / cell);
+  const n = cols * rows;
+  // Pixel x belongs to cell floor((x + 0.5) / cell), as with gl_FragCoord.
+  const starts = (count: number, size: number) => {
+    const out = new Int32Array(count + 1);
+    for (let i = 0; i <= count; i += 1) out[i] = Math.min(size, Math.max(0, Math.ceil(i * cell - 0.5)));
+    return out;
+  };
+  const grid: CellGrid = {
+    pxW,
+    pxH,
+    cell,
+    cols,
+    rows,
+    colStart: starts(cols, pxW),
+    rowStart: starts(rows, pxH),
+    vMask: new Float32Array(n),
+    bayer: new Float32Array(n),
+    threshold: new Float32Array(n),
+    noiseL: new Float32Array(n),
+    rgbOld: new Float32Array(n * 3),
+    rgbNew: new Float32Array(n * 3),
+    lumOld: new Float32Array(n),
+    lumNew: new Float32Array(n),
+    artOld: null,
+    artNew: null,
+    thumbX,
+    thumbY,
+    image: new ImageData(pxW, pxH),
+  };
+  const diag = Math.max(Math.hypot(pxW, pxH), 1);
+  for (let cy = 0, i = 0; cy < rows; cy += 1) {
+    const centerY = (cy + 0.5) * cell;
+    const v = Math.max(0, Math.min(1, centerY / pxH));
+    // Vertical alpha mask: 1.0 at 0%, 0.85 at 30%, 0.25 at 55%, 0.0 at 70%.
+    const mask =
+      v > 0.55
+        ? 0.25 + (0 - 0.25) * smoothstep(0.55, 0.7, v)
+        : v > 0.3
+          ? 0.85 + (0.25 - 0.85) * smoothstep(0.3, 0.55, v)
+          : 1 + (0.85 - 1) * smoothstep(0, 0.3, v);
+    for (let cx = 0; cx < cols; cx += 1, i += 1) {
+      const centerX = (cx + 0.5) * cell;
+      grid.vMask[i] = mask;
+      const b = bayer8(cx, cy);
+      grid.bayer[i] = b;
+      const radial = Math.hypot(centerX - thumbX, centerY - thumbY) / diag;
+      grid.threshold[i] = 0.7 * Math.max(0, Math.min(1, radial * 1.15)) + 0.3 * b;
+      grid.noiseL[i] = 0.22 + 0.28 * hash12(cx, cy);
+    }
+  }
+  return grid;
+}
+
+interface Frame {
+  color: [number, number, number];
+  hasOld: boolean;
+  hasNew: boolean;
+  bias: number;
+  dissolve: number;
+  shockActive: boolean;
+  shockProgress: number;
+  shockX: number;
+  shockY: number;
+  shockWidth: number;
+  shockMaxRadius: number;
+}
+
+/** One frame of dots into the grid's ImageData. */
+function rasterize(grid: CellGrid, f: Frame) {
+  const { cell, cols, rows, colStart, rowStart, pxW } = grid;
+  const data = grid.image.data;
+  data.fill(0);
+  const none = !f.hasNew && !f.hasOld;
+  const maxAlpha = none ? 0.08 : 0.42;
+  const aa = 0.65;
+  const shockSigma2 = 2 * f.shockWidth * f.shockWidth * 0.25;
+  const ringPos = f.shockProgress * f.shockMaxRadius;
+  const [cr, cg, cb] = f.color;
+  for (let cy = 0, i = 0; cy < rows; cy += 1) {
+    const centerY = (cy + 0.5) * cell;
+    const y0 = rowStart[cy];
+    const y1 = rowStart[cy + 1];
+    for (let cx = 0; cx < cols; cx += 1, i += 1) {
+      const mask = grid.vMask[i];
+      if (mask <= 0.001) continue;
+      const th = grid.threshold[i];
+      const m = smoothstep(th - 0.08, th + 0.08, f.dissolve);
+      const lumOld = f.hasOld ? grid.lumOld[i] : grid.noiseL[i];
+      const lumNew = f.hasNew ? grid.lumNew[i] : grid.noiseL[i];
+      const L = lumOld + (lumNew - lumOld) * m;
+
+      let r = cr;
+      let g = cg;
+      let b = cb;
+      if (!none) {
+        const o = i * 3;
+        const ro = f.hasOld ? grid.rgbOld[o] : cr;
+        const go = f.hasOld ? grid.rgbOld[o + 1] : cg;
+        const bo = f.hasOld ? grid.rgbOld[o + 2] : cb;
+        const rn = f.hasNew ? grid.rgbNew[o] : cr;
+        const gn = f.hasNew ? grid.rgbNew[o + 1] : cg;
+        const bn = f.hasNew ? grid.rgbNew[o + 2] : cb;
+        const ar = ro + (rn - ro) * m;
+        const ag = go + (gn - go) * m;
+        const ab = bo + (bn - bo) * m;
+        // Boost color richness slightly so colorful art reads in fine dots.
+        const gray = 0.299 * ar + 0.587 * ag + 0.114 * ab;
+        r = Math.max(0, Math.min(1, gray + (ar - gray) * 1.28));
+        g = Math.max(0, Math.min(1, gray + (ag - gray) * 1.28));
+        b = Math.max(0, Math.min(1, gray + (ab - gray) * 1.28));
+      }
+
+      const centerX = (cx + 0.5) * cell;
+      let shock = 0;
+      if (f.shockActive) {
+        const ringDist = Math.abs(Math.hypot(centerX - f.shockX, centerY - f.shockY) - ringPos);
+        shock = 0.5 * Math.exp(-(ringDist * ringDist) / shockSigma2) * (1 - f.shockProgress);
+      }
+      const radius = 0.46 * cell * smoothstep(-0.08, 0.08, L + f.bias + shock - grid.bayer[i]);
+      if (radius + aa <= 0) continue;
+      const peak = mask * maxAlpha * 255;
+      const R = r * 255;
+      const G = g * 255;
+      const B = b * 255;
+      const x0 = colStart[cx];
+      const x1 = colStart[cx + 1];
+      for (let y = y0; y < y1; y += 1) {
+        const dy = y + 0.5 - centerY;
+        let at = (y * pxW + x0) * 4;
+        for (let x = x0; x < x1; x += 1, at += 4) {
+          const dx = x + 0.5 - centerX;
+          const d = Math.sqrt(dx * dx + dy * dy);
+          const a = (1 - smoothstep(radius - aa, radius + aa, d)) * peak;
+          if (a < 0.5) continue;
+          data[at] = R;
+          data[at + 1] = G;
+          data[at + 2] = B;
+          data[at + 3] = a;
+        }
+      }
+    }
+  }
+}
+
+/** Decode the artwork at most 128 px on its longest side, as the shader's
+ *  texture was. */
+async function loadArtPixels(src: string): Promise<ArtPixels | null> {
+  const img = new window.Image();
+  img.src = src;
+  await img.decode();
+  const w = img.naturalWidth || 128;
+  const h = img.naturalHeight || 128;
+  const scale = Math.min(1, 128 / Math.max(w, h));
+  const tw = Math.max(1, Math.round(w * scale));
+  const th = Math.max(1, Math.round(h * scale));
+  const c = document.createElement("canvas");
+  c.width = tw;
+  c.height = th;
+  const ctx = c.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return null;
+  ctx.imageSmoothingQuality = "medium";
+  ctx.drawImage(img, 0, 0, tw, th);
+  const px = ctx.getImageData(0, 0, tw, th).data;
+  const rgb = new Float32Array(tw * th * 3);
+  for (let i = 0, j = 0; i < px.length; i += 4, j += 3) {
+    rgb[j] = px[i] / 255;
+    rgb[j + 1] = px[i + 1] / 255;
+    rgb[j + 2] = px[i + 2] / 255;
+  }
+  return { w: tw, h: th, rgb, aspect: w / Math.max(1, h) };
 }
 
 export const DitherBackground = React.memo(function DitherBackground({
@@ -684,14 +804,11 @@ export const DitherBackground = React.memo(function DitherBackground({
   raf,
 }: DitherBackgroundProps) {
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
-  const glStateRef = React.useRef<GlState | null>(null);
-  const [glDisabled, setGlDisabled] = React.useState(false);
+  const gridRef = React.useRef<CellGrid | null>(null);
+  const artOldRef = React.useRef<ArtPixels | null>(null);
+  const artNewRef = React.useRef<ArtPixels | null>(null);
 
   const sizeRef = React.useRef({ cssW: 0, cssH: 0 });
-  const hasOldRef = React.useRef(false);
-  const hasNewRef = React.useRef(false);
-  const aspectOldRef = React.useRef(1);
-  const aspectNewRef = React.useRef(1);
   const dissolveRef = React.useRef(1);
   const dissolveActiveRef = React.useRef(false);
 
@@ -727,25 +844,18 @@ export const DitherBackground = React.memo(function DitherBackground({
 
   const drawFrame = React.useCallback(
     (dt: number, nowMs: number): boolean => {
-      const state = glStateRef.current;
       const canvas = canvasRef.current;
-      if (!state || !canvas) return false;
+      if (!canvas) return false;
 
       const cssW = sizeRef.current.cssW || canvas.clientWidth;
       const cssH = sizeRef.current.cssH || canvas.clientHeight;
       if (cssW <= 0 || cssH <= 0) return false;
 
-      const { gl, uniforms } = state;
       const p = propsRef.current;
       const quality = raf.getQuality();
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const pxW = Math.max(1, Math.round(cssW * dpr));
       const pxH = Math.max(1, Math.round(cssH * dpr));
-
-      if (canvas.width !== pxW || canvas.height !== pxH) {
-        canvas.width = pxW;
-        canvas.height = pxH;
-      }
 
       let stillAnimating = false;
 
@@ -792,139 +902,58 @@ export const DitherBackground = React.memo(function DitherBackground({
         }
       }
 
-      const cellCss = Math.max(p.grain, quality.cellSize);
-      const [r, g, b] = parseHexColor(p.color);
-      const maxRadius = Math.hypot(cssW, cssH) * dpr;
+      const cell = Math.max(p.grain, quality.cellSize) * dpr;
+      const thumbX = p.thumbCenter.x * dpr;
+      const thumbY = p.thumbCenter.y * dpr;
+      let grid = gridRef.current;
+      if (
+        !grid ||
+        grid.pxW !== pxW ||
+        grid.pxH !== pxH ||
+        grid.cell !== cell ||
+        grid.thumbX !== thumbX ||
+        grid.thumbY !== thumbY
+      ) {
+        grid = buildGrid(pxW, pxH, cell, thumbX, thumbY);
+        gridRef.current = grid;
+      }
+      if (grid.artOld !== artOldRef.current) {
+        grid.artOld = artOldRef.current;
+        sampleAll(grid, grid.artOld, grid.rgbOld, grid.lumOld);
+      }
+      if (grid.artNew !== artNewRef.current) {
+        grid.artNew = artNewRef.current;
+        sampleAll(grid, grid.artNew, grid.rgbNew, grid.lumNew);
+      }
 
-      gl.viewport(0, 0, pxW, pxH);
-      gl.clearColor(0, 0, 0, 0);
-      gl.clear(gl.COLOR_BUFFER_BIT);
-      gl.enable(gl.BLEND);
-      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      rasterize(grid, {
+        color: parseHexColor(p.color),
+        hasOld: !!grid.artOld,
+        hasNew: !!grid.artNew,
+        bias: hoverBiasRef.current + bassBiasRef.current,
+        dissolve: easeInOutCubicBezier(dissolveRef.current),
+        shockActive: shockActiveRef.current,
+        shockProgress: shockProgressRef.current,
+        shockX: p.playCenter.x * dpr,
+        shockY: p.playCenter.y * dpr,
+        shockWidth: 60 * dpr,
+        shockMaxRadius: Math.hypot(cssW, cssH) * dpr,
+      });
 
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, state.texOld);
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, state.texNew);
-
-      gl.uniform2f(uniforms.u_resolution, pxW, pxH);
-      gl.uniform1f(uniforms.u_cell, cellCss * dpr);
-      gl.uniform3f(uniforms.u_color, r, g, b);
-      gl.uniform1f(uniforms.u_bias, hoverBiasRef.current + bassBiasRef.current);
-      gl.uniform1f(uniforms.u_dissolve, easeInOutCubicBezier(dissolveRef.current));
-      gl.uniform1f(uniforms.u_hasOld, hasOldRef.current ? 1 : 0);
-      gl.uniform1f(uniforms.u_hasNew, hasNewRef.current ? 1 : 0);
-      gl.uniform1f(uniforms.u_aspectOld, aspectOldRef.current);
-      gl.uniform1f(uniforms.u_aspectNew, aspectNewRef.current);
-      gl.uniform2f(uniforms.u_thumbCenter, p.thumbCenter.x * dpr, p.thumbCenter.y * dpr);
-      gl.uniform1f(uniforms.u_shockProgress, shockProgressRef.current);
-      gl.uniform1f(uniforms.u_shockActive, shockActiveRef.current ? 1 : 0);
-      gl.uniform2f(uniforms.u_shockOrigin, p.playCenter.x * dpr, p.playCenter.y * dpr);
-      gl.uniform1f(uniforms.u_shockWidth, 60 * dpr);
-      gl.uniform1f(uniforms.u_shockMaxRadius, maxRadius);
-
-      gl.drawArrays(gl.TRIANGLES, 0, 6);
+      if (canvas.width !== pxW || canvas.height !== pxH) {
+        canvas.width = pxW;
+        canvas.height = pxH;
+      }
+      canvas.getContext("2d")?.putImageData(grid.image, 0, 0);
       return stillAnimating;
     },
     [raf]
   );
 
-  const initGl = React.useCallback(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return false;
-    const opts: WebGLContextAttributes = {
-      alpha: true,
-      antialias: false,
-      depth: false,
-      stencil: false,
-      premultipliedAlpha: true,
-      powerPreference: "high-performance",
-    };
-    const gl = canvas.getContext("webgl2", opts) ?? canvas.getContext("webgl", opts);
-    if (!gl) {
-      console.warn("[MusicPlayer] WebGL unavailable; falling back to plain thumbnail.");
-      setGlDisabled(true);
-      return false;
-    }
-
-    const vsRes = compileShader(gl, gl.VERTEX_SHADER, VERT_SHADER);
-    const fsRes = compileShader(gl, gl.FRAGMENT_SHADER, DITHER_FRAG_SHADER);
-    if (!vsRes.shader || !fsRes.shader) {
-      setGlDisabled(true);
-      return false;
-    }
-    const vs = vsRes.shader;
-    const fs = fsRes.shader;
-
-    const program = gl.createProgram();
-    if (!program) {
-      setGlDisabled(true);
-      return false;
-    }
-    gl.attachShader(program, vs);
-    gl.attachShader(program, fs);
-    gl.linkProgram(program);
-    gl.deleteShader(vs);
-    gl.deleteShader(fs);
-
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-      console.warn("[MusicPlayer] WebGL program link failed:", gl.getProgramInfoLog(program));
-      setGlDisabled(true);
-      return false;
-    }
-
-    const buf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(
-      gl.ARRAY_BUFFER,
-      new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
-      gl.STATIC_DRAW
-    );
-
-    const loc = gl.getAttribLocation(program, "a_pos");
-    gl.enableVertexAttribArray(loc);
-    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-
-    const texOld = createPlaceholderTexture(gl);
-    const texNew = createPlaceholderTexture(gl);
-
-    const uniformNames = [
-      "u_resolution",
-      "u_cell",
-      "u_color",
-      "u_bias",
-      "u_dissolve",
-      "u_hasOld",
-      "u_hasNew",
-      "u_aspectOld",
-      "u_aspectNew",
-      "u_thumbCenter",
-      "u_shockProgress",
-      "u_shockActive",
-      "u_shockOrigin",
-      "u_shockWidth",
-      "u_shockMaxRadius",
-      "u_texOld",
-      "u_texNew",
-    ];
-    const uniforms: Record<string, WebGLUniformLocation | null> = {};
-    for (const name of uniformNames) {
-      uniforms[name] = gl.getUniformLocation(program, name);
-    }
-
-    gl.useProgram(program);
-    gl.uniform1i(uniforms.u_texOld, 0);
-    gl.uniform1i(uniforms.u_texNew, 1);
-
-    glStateRef.current = { gl, program, buffer: buf, texOld, texNew, uniforms };
-    return true;
-  }, []);
-
-  // Size canvas via ResizeObserver and draw a static frame on mount & resize.
+  // Size the canvas via ResizeObserver and draw a static frame on mount & resize.
   React.useLayoutEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    initGl();
 
     const updateSize = () => {
       const w = canvas.clientWidth;
@@ -938,122 +967,33 @@ export const DitherBackground = React.memo(function DitherBackground({
     updateSize();
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(updateSize) : null;
     ro?.observe(canvas);
-
-    const onLost = (e: Event) => {
-      e.preventDefault();
-      glStateRef.current = null;
-    };
-    const onRestored = () => {
-      if (initGl()) {
-        drawFrame(0, performance.now());
-        raf.wake();
-      }
-    };
-    canvas.addEventListener("webglcontextlost", onLost);
-    canvas.addEventListener("webglcontextrestored", onRestored);
-
     return () => {
       ro?.disconnect();
-      canvas.removeEventListener("webglcontextlost", onLost);
-      canvas.removeEventListener("webglcontextrestored", onRestored);
-      const st = glStateRef.current;
-      if (st) {
-        if (st.texOld) st.gl.deleteTexture(st.texOld);
-        if (st.texNew) st.gl.deleteTexture(st.texNew);
-        if (st.buffer) st.gl.deleteBuffer(st.buffer);
-        st.gl.deleteProgram(st.program);
-        // Free the context now rather than at the next garbage collection:
-        // each opening of the panel makes a new one.
-        st.gl.getExtension("WEBGL_lose_context")?.loseContext();
-      }
-      glStateRef.current = null;
+      gridRef.current = null;
     };
-  }, [drawFrame, initGl, raf]);
+  }, [drawFrame]);
 
-  // Decode & upload artwork with img.decode(), then draw immediately & run radial dissolve.
+  // Decode the artwork, then draw immediately & run the radial dissolve.
   React.useEffect(() => {
-    if (!artworkSrc || glDisabled) return;
+    if (!artworkSrc) return;
     let cancelled = false;
-
-    const loadArtwork = async () => {
-      try {
-        const img = new window.Image();
-        img.crossOrigin = "anonymous";
-        img.src = artworkSrc;
-        await img.decode();
-        if (cancelled) return;
-
-        const w = img.naturalWidth || 128;
-        const h = img.naturalHeight || 128;
-        const aspect = w / Math.max(1, h);
-        const scale = Math.min(1, 128 / Math.max(w, h));
-        const targetW = Math.max(1, Math.round(w * scale));
-        const targetH = Math.max(1, Math.round(h * scale));
-
-        let source: TexImageSource = img;
-        let bitmap: ImageBitmap | null = null;
-        if (typeof createImageBitmap === "function") {
-          try {
-            bitmap = await createImageBitmap(img, {
-              resizeWidth: targetW,
-              resizeHeight: targetH,
-              resizeQuality: "medium",
-            });
-            source = bitmap;
-          } catch {
-            source = img;
-          }
-        }
-        if (cancelled) {
-          bitmap?.close();
-          return;
-        }
-
-        const state = glStateRef.current;
-        if (!state) {
-          bitmap?.close();
-          return;
-        }
-        const { gl, texOld, texNew } = state;
-
-        if (hasNewRef.current && texOld && texNew) {
-          state.texOld = texNew;
-          state.texNew = texOld;
-          hasOldRef.current = true;
-          aspectOldRef.current = aspectNewRef.current;
-        }
-        aspectNewRef.current = aspect;
-
-        const uploadTarget = state.texNew;
-        if (uploadTarget) {
-          gl.activeTexture(gl.TEXTURE1);
-          gl.bindTexture(gl.TEXTURE_2D, uploadTarget);
-          gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-          try {
-            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
-            hasNewRef.current = true;
-          } catch {
-            console.warn("[MusicPlayer] Artwork texture tainted (CORS); falling back.");
-            bitmap?.close();
-            return;
-          }
-        }
-        bitmap?.close();
-
+    loadArtPixels(artworkSrc)
+      .then((art) => {
+        if (cancelled || !art) return;
+        if (artNewRef.current) artOldRef.current = artNewRef.current;
+        artNewRef.current = art;
         dissolveRef.current = 0;
         dissolveActiveRef.current = true;
         drawFrame(0, performance.now());
         raf.wake();
-      } catch {
+      })
+      .catch(() => {
         console.warn("[MusicPlayer] Failed to decode artwork for dither background.");
-      }
-    };
-
-    void loadArtwork();
+      });
     return () => {
       cancelled = true;
     };
-  }, [artworkSrc, drawFrame, glDisabled, raf]);
+  }, [artworkSrc, drawFrame, raf]);
 
   // Redraw one static frame on theme/color/grain changes even when paused.
   React.useEffect(() => {
@@ -1073,10 +1013,6 @@ export const DitherBackground = React.memo(function DitherBackground({
   React.useEffect(() => {
     return raf.subscribe("dither-bg", drawFrame);
   }, [drawFrame, raf]);
-
-  if (glDisabled) {
-    return null;
-  }
 
   return (
     <canvas
@@ -2448,7 +2384,7 @@ export function TitleText({
           <motion.span
             key={`${trackKey}-w-${idx}`}
             initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 8, filter: "blur(6px)" }}
-            animate={reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0, filter: "blur(0px)" }}
+            animate={reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0, filter: "blur(0px)", transitionEnd: { filter: "none" } }}
             exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -8, filter: "blur(6px)" }}
             transition={{
               duration: reducedMotion ? 0.16 : 0.42,

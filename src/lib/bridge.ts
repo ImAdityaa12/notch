@@ -229,12 +229,22 @@ export function onPeak(fn: (peak: number) => void) {
 
 const BATTERY_LOW = [20, 10];
 
+/** The latest artwork from `media://art`. */
+let mediaArt: string | null = null;
+
 type Handlers = Record<string, (payload: unknown, initial: boolean) => void>;
 
 const store = () => useIsland.getState();
 
 const handlers: Handlers = {
-  "media://state": (p) => store().set({ media: p as Media }),
+  // The artwork comes on its own, only when it changes (it is a large data
+  // URL); the state comes whenever the player reports.
+  "media://state": (p) => store().set({ media: { ...(p as Omit<Media, "art">), art: mediaArt } }),
+  "media://art": (p) => {
+    mediaArt = (p as string | null) ?? null;
+    const s = store();
+    if (s.media && s.media.art !== mediaArt) s.set({ media: { ...s.media, art: mediaArt } });
+  },
 
   "audio://volume": (p, initial) => {
     const s = store();

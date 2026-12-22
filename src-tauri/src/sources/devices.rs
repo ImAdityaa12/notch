@@ -70,7 +70,7 @@ struct Shared {
 
 pub fn start(app: &AppHandle) {
     let app = app.clone();
-    thread::spawn(move || {
+    crate::spawn("devices", move || {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }

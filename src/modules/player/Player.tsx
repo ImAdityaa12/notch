@@ -219,7 +219,7 @@ export function Player({ media }: { media: Media }) {
                       <motion.span
                         key={`${trackKey}-a-${i}`}
                         initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 8, filter: "blur(6px)" }}
-                        animate={reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0, filter: "blur(0px)" }}
+                        animate={reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0, filter: "blur(0px)", transitionEnd: { filter: "none" } }}
                         transition={{ duration: 0.42, delay: 0.06 + i * 0.03, ease: [0.23, 1, 0.32, 1] }}
                         className="inline-block"
                       >

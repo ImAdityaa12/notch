@@ -16,6 +16,8 @@ export const swap: Variants = {
     opacity: 1,
     scale: 1,
     filter: "blur(0px)",
+    // blur(0px) still costs a filter layer; end with none.
+    transitionEnd: { filter: "none" },
     transition: { duration: 0.2, delay: 0.06, ease },
   },
   out: {
@@ -67,6 +69,12 @@ export const stagger = (i: number): Transition => ({
 /** The preview swapping to another app. */
 export const preview: Variants = {
   enter: { opacity: 0, y: 10, filter: "blur(4px)" },
-  center: { opacity: 1, y: 0, filter: "blur(0px)", transition: { duration: 0.2, ease } },
+  center: {
+    opacity: 1,
+    y: 0,
+    filter: "blur(0px)",
+    transitionEnd: { filter: "none" },
+    transition: { duration: 0.2, ease },
+  },
   exit: { opacity: 0, y: -6, filter: "blur(2px)", transition: { duration: 0.12, ease } },
 };

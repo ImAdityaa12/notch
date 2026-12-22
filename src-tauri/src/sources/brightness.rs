@@ -8,7 +8,6 @@
 use std::{
     mem::ManuallyDrop,
     sync::{mpsc, Mutex},
-    thread,
     time::{Duration, Instant},
 };
 
@@ -45,7 +44,7 @@ pub fn start(app: &AppHandle) {
     let (tx, rx) = mpsc::channel();
     app.manage(BrightnessTx(Mutex::new(tx)));
     let app = app.clone();
-    thread::spawn(move || {
+    crate::spawn("brightness", move || {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }

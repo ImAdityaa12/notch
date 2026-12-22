@@ -57,7 +57,10 @@ export function Idle({ tone, still }: { tone: Tone; still: boolean }) {
   const mode = useIsland((s) => s.settings.idleText);
   const custom = useIsland((s) => s.settings.idleCustom).trim();
   const status = tone !== "rest" && (
-    <span ref={dot} className={cn("size-1.5 shrink-0 rounded-full", DOT[tone])} />
+    <span
+      ref={dot}
+      className={cn("size-1.5 shrink-0 rounded-full", DOT[tone], live && !still && "will-change-[opacity]")}
+    />
   );
   const label =
     mode === "time" ? (
@@ -132,10 +135,15 @@ export function useBreath(el: RefObject<HTMLDivElement | null>, active: boolean,
   useTicker(
     active,
     (t) => {
-      if (el.current) el.current.style.transform = `scaleX(${(1 + amp * wave(t, period)).toFixed(4)})`;
+      if (!el.current) return;
+      // Its own layer while it breathes: a tick then only scales a texture.
+      el.current.style.willChange = "transform";
+      el.current.style.transform = `scaleX(${(1 + amp * wave(t, period)).toFixed(4)})`;
     },
     () => {
-      if (el.current) el.current.style.transform = "";
+      if (!el.current) return;
+      el.current.style.transform = "";
+      el.current.style.willChange = "";
     },
   );
 }

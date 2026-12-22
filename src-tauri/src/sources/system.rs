@@ -45,7 +45,7 @@ struct Privacy {
 
 pub fn start(app: &AppHandle) {
     let app = app.clone();
-    thread::spawn(move || {
+    crate::spawn("system", move || {
         let mut caps: Option<bool> = None;
         let mut power: Option<Power> = None;
         let mut fullscreen: Option<bool> = None;
@@ -159,7 +159,8 @@ fn fullscreen_app_running(island: Option<HWND>) -> bool {
     }
 }
 
-fn idle_ms() -> u32 {
+/// Milliseconds since the last keyboard or mouse input.
+pub(crate) fn idle_ms() -> u32 {
     let mut info = LASTINPUTINFO {
         cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
         dwTime: 0,
