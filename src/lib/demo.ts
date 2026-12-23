@@ -63,7 +63,7 @@ const storage: Storage = {
   items: [
     item({ id: "chrome-cache", name: "Chrome cache", group: "browser", size: 5.1 * GB, count: 28 }),
     item({ id: "cursor-cache", name: "Cursor cache", group: "editor", size: 1.7 * GB, count: 4, blocked: "Close Cursor first" }),
-    item({ id: "pnpm-store", name: "pnpm store", group: "dev", size: 971 * MB, path: "C:\\Users\\me\\AppData\\Local\\pnpm\\store" }),
+    item({ id: "pnpm-store", name: "pnpm store", group: "dev", size: 0, kept: 971 * MB, path: "C:\\Users\\me\\AppData\\Local\\pnpm\\store" }),
     item({ id: "pip-cache", name: "pip cache", group: "dev", size: 675 * MB, path: "C:\\Users\\me\\AppData\\Local\\pip\\Cache" }),
     item({ id: "yarn-cache", name: "Yarn cache", group: "dev", size: 312 * MB, warn: "2 projects run from this cache and will need yarn install" }),
     item({ id: "user-temp", name: "Temporary files", group: "temp", size: 172 * MB }),

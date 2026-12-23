@@ -530,6 +530,9 @@ mod tests {
         assert!(allowed(&p(&format!("{appdata}\\Code\\User")), Kind::Rule).is_err());
         assert!(allowed(&p(&format!("{appdata}\\Code\\User\\globalStorage")), Kind::Rule).is_err());
         assert!(allowed(&p(&format!("{appdata}\\Code\\Cache")), Kind::Rule).is_ok());
+        assert!(allowed(&p(&format!("{local}\\npm-cache\\_npx")), Kind::Rule).is_ok());
+        assert!(allowed(&p(&format!("{local}\\pip\\cache\\http-v2")), Kind::Rule).is_ok());
+        assert!(allowed(&p(&local), Kind::Rule).is_err());
         assert!(allowed(&p(&format!("{home}\\Desktop\\app\\node_modules")), Kind::Project).is_ok());
         assert!(allowed(&p(&format!("{home}\\Desktop\\app\\src")), Kind::Project).is_err());
         assert!(allowed(&p(&format!("{home}\\Desktop\\app\\..\\x\\node_modules")), Kind::Project).is_err());

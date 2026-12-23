@@ -17,6 +17,7 @@ import {
   RotateCw,
   ShieldCheck,
   Square,
+  Trash2,
   TrendingUp,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
@@ -76,8 +77,22 @@ export function CleanupPanel() {
   const [hovered, setHovered] = useState<string | null>(null);
 
   useEffect(() => commands.storageRefresh(), []);
+  // An app closed while the list is open: its cache becomes cleanable
+  // without measuring everything again.
+  useEffect(() => {
+    const id = setInterval(() => {
+      if (!useIsland.getState().cleaning?.active) commands.storageRecheck();
+    }, 3000);
+    return () => clearInterval(id);
+  }, []);
+  /** Clean one item, through the same undo pill. */
+  const cleanOne = (i: StorageItem) =>
+    commands.cleanRequest([i.id], i.size ?? 0, `Freeing ${bytes(i.size ?? 0)} · ${i.name}`);
 
-  const items = useMemo(() => (storage?.items ?? []).filter((i) => i.size === null || i.size > 0), [storage]);
+  const items = useMemo(
+    () => (storage?.items ?? []).filter((i) => i.size === null || i.size > 0 || (i.kept ?? 0) > 0),
+    [storage],
+  );
   const caches = items.filter((i) => i.group !== "project" && !i.admin);
   const projects = items.filter((i) => i.group === "project");
   const system = items.filter((i) => i.admin);
@@ -133,6 +148,7 @@ export function CleanupPanel() {
                 onHover={() => setHovered(i.id)}
                 disabled={busy}
                 onPick={(on) => setFlipped((f) => ({ ...f, [i.id]: on }))}
+                onClean={() => cleanOne(i)}
               />
             ))}
           </Section>
@@ -148,6 +164,7 @@ export function CleanupPanel() {
                   onHover={() => setHovered(i.id)}
                   disabled={busy}
                   onPick={(on) => setFlipped((f) => ({ ...f, [i.id]: on }))}
+                  onClean={() => cleanOne(i)}
                 />
               ))}
             </Section>
@@ -343,6 +360,7 @@ function Section({
 function detailOf(i: StorageItem) {
   if (i.blocked) return i.blocked;
   if (i.warn) return i.warn;
+  if (i.kept) return `Keeps ${bytes(i.kept)} still in use${i.size ? "" : ", nothing more to free"}`;
   if (i.group === "project") {
     const age = i.ageDays === null ? "" : i.ageDays < 1 ? "Changed today" : `Untouched ${i.ageDays} d`;
     return [age, i.note].filter(Boolean).join(" · ");
@@ -360,6 +378,7 @@ function ItemRow({
   disabled,
   onHover,
   onPick,
+  onClean,
   action,
 }: {
   item: StorageItem;
@@ -369,6 +388,8 @@ function ItemRow({
   disabled: boolean;
   onHover: () => void;
   onPick: (on: boolean) => void;
+  /** Clean just this item now. */
+  onClean?: () => void;
   action?: ReactNode;
 }) {
   const Glyph = GROUP_ICON[item.group];
@@ -380,7 +401,7 @@ function ItemRow({
 
   return (
     <div
-      className="relative flex h-11 shrink-0 items-center gap-3 rounded-[10px] px-2"
+      className="group relative flex h-11 shrink-0 items-center gap-3 rounded-[10px] px-2"
       onMouseEnter={onHover}
       title={item.path ?? undefined}
     >
@@ -399,6 +420,19 @@ function ItemRow({
       <span className={cn("relative shrink-0 font-mono text-12 tabular", never ? "text-fg-muted" : "text-fg-2")}>
         {item.size === null ? "–" : bytes(item.size)}
       </span>
+      {onClean && (
+        <IconButton
+          label={canPick ? `Clean ${item.name} now` : `${item.name} cannot be cleaned now`}
+          disabled={!canPick || disabled}
+          onClick={onClean}
+          className={cn(
+            "relative size-7 shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
+            (!canPick || disabled) && "group-hover:opacity-40",
+          )}
+        >
+          <Trash2 size={14} strokeWidth={1.5} />
+        </IconButton>
+      )}
       {showChoice && (
         <button
           type="button"

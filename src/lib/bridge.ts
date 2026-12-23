@@ -115,6 +115,8 @@ export const commands = {
     if (!s || (!s.scanning && Date.now() - (s.scannedAt ?? 0) > ms)) commands.storageScan();
   },
   storageStop: () => call("storage_stop"),
+  /** Look again at which apps are open (a browser just closed). */
+  storageRecheck: () => call("storage_recheck"),
   /** Ask to clean: the undo pill counts down, then the clean starts. The
    *  countdown lives here, not in the pill, so closing the island does not
    *  lose it. */

@@ -69,6 +69,7 @@ pub fn run() {
             sources::storage::storage_clean,
             sources::storage::storage_clean_system,
             sources::storage::storage_stop,
+            sources::storage::storage_recheck,
         ])
         .setup(|app| {
             settings::setup(app.handle());

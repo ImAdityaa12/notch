@@ -106,6 +106,9 @@ export type StorageItem = {
   /** Only from its own button, never in Free all. */
   manual: boolean;
   ageDays: number | null;
+  /** What the tool's own clean keeps because it is still in use (pnpm keeps
+   *  the packages projects use). Not part of `size`. */
+  kept?: number | null;
 };
 
 /** A folder no rule names that grew fast. Reported, never deleted. */

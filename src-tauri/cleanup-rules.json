@@ -8,7 +8,7 @@
       "tier": "safe",
       "detect": { "command": "npm" },
       "location": { "ask": "npm config get cache", "fallback": "%LOCALAPPDATA%\\npm-cache" },
-      "clean": { "run": "npm cache clean --force" }
+      "clean": { "run": "npm cache clean --force", "alsoDelete": ["_npx", "_logs", "_prebuilds", "_libvips"] }
     },
     {
       "id": "yarn-cache",
@@ -45,7 +45,7 @@
       "tier": "safe",
       "detect": { "command": "pip" },
       "location": { "ask": "pip cache dir", "fallback": "%LOCALAPPDATA%\\pip\\Cache" },
-      "clean": { "run": "pip cache purge" }
+      "clean": { "run": "pip cache purge", "alsoDelete": ["http", "http-v2", "wheels"] }
     },
     {
       "id": "cargo-registry-cache",

@@ -98,6 +98,11 @@ pub struct Clean {
     /// "contents": the files inside the location.
     pub delete: Option<String>,
     pub older_than_days: Option<u64>,
+    /// Cache folders inside the location that the tool's own command
+    /// leaves behind (npm's `_npx`, the `http-v2` cache an older pip does
+    /// not know). Emptied after the command, with the same safety rules.
+    #[serde(default)]
+    pub also_delete: Vec<String>,
     /// Compact a virtual disk (Docker). Deletes nothing.
     #[serde(default)]
     pub compact: bool,
@@ -325,10 +330,22 @@ fn registry_key(path: &str) -> bool {
 pub struct Procs {
     names: HashSet<String>,
     paths: Vec<String>,
+    /// Process id to lowercase executable name.
+    pids: std::collections::HashMap<u32, String>,
 }
 
 impl Procs {
+    /// Names and full paths (the scan and the clean).
     pub fn read() -> Self {
+        Self::collect(true)
+    }
+
+    /// Names only: cheap enough to run every few seconds.
+    pub fn names() -> Self {
+        Self::collect(false)
+    }
+
+    fn collect(with_paths: bool) -> Self {
         use windows::Win32::{
             Foundation::CloseHandle,
             System::{
@@ -345,15 +362,22 @@ impl Procs {
         use windows::core::PWSTR;
         let mut names = HashSet::new();
         let mut paths = Vec::new();
+        let mut pids = std::collections::HashMap::new();
         unsafe {
             let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
-                return Self { names, paths };
+                return Self { names, paths, pids };
             };
             let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
             let mut more = Process32FirstW(snap, &mut e).is_ok();
             while more {
                 let len = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(e.szExeFile.len());
-                names.insert(String::from_utf16_lossy(&e.szExeFile[..len]).to_lowercase());
+                let name = String::from_utf16_lossy(&e.szExeFile[..len]).to_lowercase();
+                names.insert(name.clone());
+                pids.insert(e.th32ProcessID, name);
+                if !with_paths {
+                    more = Process32NextW(snap, &mut e).is_ok();
+                    continue;
+                }
                 if let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, e.th32ProcessID) {
                     let mut buf = [0u16; 1024];
                     let mut n = buf.len() as u32;
@@ -366,7 +390,35 @@ impl Procs {
             }
             let _ = CloseHandle(snap);
         }
-        Self { names, paths }
+        Self { names, paths, pids }
+    }
+
+    /// The program has a window on screen. Chrome and Edge can keep running
+    /// with none, from their tray icon, after the last window is closed.
+    pub fn has_window(&self, exe: &str) -> bool {
+        use windows::Win32::{
+            Foundation::{HWND, LPARAM},
+            UI::WindowsAndMessaging::{
+                EnumWindows, GetWindow, GetWindowThreadProcessId, IsWindowVisible, GW_OWNER,
+            },
+        };
+        use windows::core::BOOL;
+        unsafe extern "system" fn collect(h: HWND, out: LPARAM) -> BOOL {
+            let list = &mut *(out.0 as *mut Vec<u32>);
+            let owned = GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid());
+            if IsWindowVisible(h).as_bool() && !owned {
+                let mut pid = 0u32;
+                GetWindowThreadProcessId(h, Some(&mut pid));
+                list.push(pid);
+            }
+            BOOL(1)
+        }
+        let mut pids: Vec<u32> = Vec::new();
+        unsafe {
+            let _ = EnumWindows(Some(collect), LPARAM(&mut pids as *mut _ as isize));
+        }
+        let exe = exe.to_lowercase();
+        pids.iter().any(|p| self.pids.get(p).is_some_and(|n| *n == exe))
     }
 
     pub fn running(&self, exe: &str) -> bool {
@@ -378,6 +430,17 @@ impl Procs {
         let d = super::fsops::key(dir);
         self.paths.iter().any(|p| super::fsops::within(p, &d))
     }
+}
+
+/// Why a rule whose app must be closed cannot run now, if it cannot.
+pub fn closed_block(rule: &Rule, procs: &Procs) -> Option<String> {
+    let exe = rule.when.app_closed.iter().flatten().find(|a| procs.running(a))?;
+    let name = app_label(exe);
+    Some(if procs.has_window(exe) {
+        format!("Close {name} first")
+    } else {
+        format!("{name} still runs in the background. Quit it from its tray icon")
+    })
 }
 
 /// "Chrome", "Code" from "chrome.exe", for "Close Chrome first".
@@ -408,6 +471,15 @@ mod tests {
         for r in rules() {
             if let Some(cmd) = &r.clean.run {
                 assert!(command_allowed(cmd), "{cmd}");
+            }
+        }
+    }
+
+    #[test]
+    fn leftovers_stay_inside() {
+        for r in rules() {
+            for name in &r.clean.also_delete {
+                assert!(!name.contains(['\\', '/', '.', ':']), "{}: {name}", r.id);
             }
         }
     }
