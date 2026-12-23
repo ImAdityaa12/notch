@@ -1,6 +1,6 @@
 [package]
 name = "notch"
-version = "0.1.7"
+version = "0.1.8"
 description = "A Dynamic Island for Windows laptops"
 edition = "2021"
 
@@ -58,6 +58,7 @@ features = [
   "Win32_System_Com",
   "Win32_System_Com_StructuredStorage",
   "Win32_System_DataExchange",
+  "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_LibraryLoader",
   "Win32_System_Memory",
   "Win32_System_Ole",

@@ -87,6 +87,65 @@ export type Stats = {
   top: Proc[];
 };
 
+/** One line in the cleanup list (PLAN.md section 13). */
+export type StorageItem = {
+  id: string;
+  name: string;
+  group: "dev" | "docker" | "temp" | "gpu" | "browser" | "editor" | "system" | "project";
+  tier: "safe" | "ask" | "never";
+  /** Null when it cannot be measured right now (Docker not running). */
+  size: number | null;
+  path: string | null;
+  /** How many folders it covers. */
+  count: number;
+  note: string | null;
+  /** Why it cannot be cleaned right now. */
+  blocked: string | null;
+  warn: string | null;
+  admin: boolean;
+  /** Only from its own button, never in Free all. */
+  manual: boolean;
+  ageDays: number | null;
+};
+
+/** A folder no rule names that grew fast. Reported, never deleted. */
+export type Growth = { path: string; size: number; grew: number; days: number };
+
+export type Storage = {
+  scanning: boolean;
+  scannedAt: number | null;
+  items: StorageItem[];
+  growth: Growth[];
+  /** Free and total bytes on the system drive. */
+  free: number;
+  total: number;
+};
+
+export type CleanProgress = {
+  active: boolean;
+  label: string;
+  freed: number;
+  total: number;
+  done: number;
+  count: number;
+};
+
+/** A clean waiting out its undo pill. */
+export type CleanPending = {
+  id: number;
+  ids: string[];
+  system: boolean;
+  bytes: number;
+  label: string;
+  /** Set while counting down; null while held (hovered). */
+  endsAt: number | null;
+  remainingMs: number;
+};
+
+export type CleanResult = { freed: number; skipped: { name: string; reason: string }[]; cancelled: boolean; atMs: number };
+
+export type Choice = "always" | "ask" | "never";
+
 /** An app from the Start menu's All apps list. */
 export type AppEntry = { id: string; name: string };
 
@@ -99,6 +158,7 @@ export type Modules = {
   notifications: boolean;
   devices: boolean;
   privacy: boolean;
+  storage: boolean;
 };
 
 export type Theme = "classic" | "glass";
@@ -127,6 +187,9 @@ export type Settings = {
   paletteHotkey: string;
   /** Where the user dragged the island; null is the top center. */
   position: { monitor: string; x: number; y: number } | null;
+  /** Storage cleanup: each rule's choice (absent: its tier) and the weekly
+   *  clean. */
+  cleanup: { choices: Record<string, Choice>; weekly: boolean; lastAuto?: number | null };
 };
 
 export const defaultSettings: Settings = {
@@ -145,10 +208,12 @@ export const defaultSettings: Settings = {
     notifications: true,
     devices: true,
     privacy: true,
+    storage: true,
   },
   pinnedApps: null,
   paletteHotkey: "Ctrl+K",
   position: null,
+  cleanup: { choices: {}, weekly: false },
 };
 
 /** Short-lived views that replace the island's content for a moment. */
@@ -171,7 +236,9 @@ export type Alert =
   | { kind: "timer-done"; id: number }
   | { kind: "notification"; id: number; app: string; appId?: string | null; title: string; body: string; icon: string | null }
   | { kind: "download-done"; id: number; name: string; path: string; bytes: number }
-  | { kind: "device"; id: number; deviceId: string; name: string; connected: boolean };
+  | { kind: "device"; id: number; deviceId: string; name: string; connected: boolean }
+  | { kind: "storage-low"; id: number; percent: number; free: number }
+  | { kind: "storage-freed"; id: number; freed: number; skipped: { name: string; reason: string }[] };
 
 type AlertInput = Alert extends infer A ? (A extends Alert ? Omit<A, "id"> : never) : never;
 
@@ -219,11 +286,18 @@ type State = {
   settings: Settings;
   /** The search shortcut, and whether Windows let Notch have it. */
   hotkey: { key: string; ok: boolean } | null;
+  /** The last storage scan. */
+  storage: Storage | null;
+  /** The clean that is running, or the last one. */
+  cleaning: CleanProgress | null;
+  cleanPending: CleanPending | null;
+  /** How the last clean from the list went, shown under it. */
+  cleanResult: CleanResult | null;
 
   hover: boolean;
   open: boolean;
-  /** What the open panel shows: the tabs, or settings. */
-  panel: "tabs" | "settings";
+  /** What the open panel shows: the tabs, settings, or the cleanup list. */
+  panel: "tabs" | "settings" | "cleanup";
   /** App search is up. It has the keyboard while it is. */
   palette: boolean;
   launch: Launch | null;
@@ -280,6 +354,10 @@ export const useIsland = create<State & Actions>()((set, get) => ({
   screenFrame: null,
   settings: defaultSettings,
   hotkey: null,
+  storage: null,
+  cleaning: null,
+  cleanPending: null,
+  cleanResult: null,
 
   hover: false,
   open: false,
@@ -343,7 +421,7 @@ export const useIsland = create<State & Actions>()((set, get) => ({
 
 /* ---------- What the island shows (PLAN.md section 3) ---------- */
 
-export type Persistent = "media" | "download" | "timer";
+export type Persistent = "cleaning" | "media" | "download" | "timer";
 
 export type ViewKind = "idle" | "expanded" | "palette" | "alert" | TransientKind | Persistent;
 
@@ -353,6 +431,8 @@ export type View = { kind: ViewKind; bubble: Persistent | null };
 export function persistent(s: State): Persistent[] {
   const m = s.settings.modules;
   const out: Persistent[] = [];
+  // A clean the person started: shown first, and only for its length.
+  if (s.cleaning?.active) out.push("cleaning");
   if (m.media && s.media?.hasSession && s.media.playing) out.push("media");
   if (m.downloads && s.downloads.length > 0) out.push("download");
   if (m.timer && s.timer.endsAt !== null) out.push("timer");
@@ -384,6 +464,19 @@ export function availableTabs(s: Pick<State, "settings">): Tab[] {
   if (m.clipboard) tabs.push("clipboard");
   tabs.push("system");
   return tabs;
+}
+
+/** The person's choice for a cleanup rule, or its tier's default. */
+export function choiceOf(settings: Settings, item: Pick<StorageItem, "id" | "tier">): Choice {
+  const c = settings.cleanup?.choices?.[item.id];
+  if (c) return c;
+  return item.tier === "safe" ? "always" : item.tier === "never" ? "never" : "ask";
+}
+
+/** Can be cleaned from the list now: measured, not blocked, not the
+ *  person's "never", not behind the admin prompt or its own button. */
+export function cleanable(settings: Settings, i: StorageItem) {
+  return !i.admin && !i.manual && !i.blocked && (i.size ?? 0) > 0 && choiceOf(settings, i) !== "never";
 }
 
 /** Something is using the microphone or camera right now. */

@@ -2,7 +2,7 @@
 //! through `enabled`, so a module that is switched off stops collecting data
 //! (clipboard history most of all), not just stops showing it.
 
-use std::{fs, path::PathBuf, sync::RwLock};
+use std::{collections::BTreeMap, fs, path::PathBuf, sync::RwLock};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -21,6 +21,9 @@ pub struct Modules {
     pub notifications: bool,
     pub devices: bool,
     pub privacy: bool,
+    /// Storage cleanup: the System tab row, the low-space alert and the
+    /// weekly clean.
+    pub storage: bool,
 }
 
 impl Default for Modules {
@@ -34,6 +37,7 @@ impl Default for Modules {
             notifications: true,
             devices: true,
             privacy: true,
+            storage: true,
         }
     }
 }
@@ -63,6 +67,21 @@ pub struct Settings {
     /// Where the user dragged the island. None: top center of the primary
     /// display.
     pub position: Option<Position>,
+    /// Storage cleanup choices (PLAN.md section 13d).
+    pub cleanup: Cleanup,
+}
+
+/// What the person chose for each cleanup rule, and the weekly schedule.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Default, Debug)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Cleanup {
+    /// Rule id to "always", "ask" or "never". A rule with no entry follows
+    /// its tier; Notch never writes an entry the person did not pick.
+    pub choices: BTreeMap<String, String>,
+    /// Clean the "always" items once a week, in the background.
+    pub weekly: bool,
+    /// When the last automatic clean ran, in ms since the epoch.
+    pub last_auto: Option<u64>,
 }
 
 /// The island's place on a display, kept relative to that display so it
@@ -90,6 +109,7 @@ impl Default for Settings {
             pinned_apps: None,
             palette_hotkey: "Ctrl+K".into(),
             position: None,
+            cleanup: Cleanup::default(),
         }
     }
 }
@@ -161,6 +181,13 @@ fn store(app: &AppHandle, state: &SettingsState, next: &Settings) {
         *s = next.clone();
     }
     publish(app, "settings://state", next);
+}
+
+/// Note when the automatic clean last ran.
+pub fn set_last_auto(app: &AppHandle, at: u64) {
+    let mut next = get(app);
+    next.cleanup.last_auto = Some(at);
+    store(app, &app.state::<SettingsState>(), &next);
 }
 
 /// Remember where the island was dropped, or forget it (None).

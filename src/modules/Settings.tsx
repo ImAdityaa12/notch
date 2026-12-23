@@ -25,6 +25,7 @@ const MODULES: [keyof Modules, string][] = [
   ["notifications", "Notifications"],
   ["devices", "Devices"],
   ["privacy", "Mic and camera"],
+  ["storage", "Storage"],
 ];
 
 export function SettingsPanel() {
@@ -109,6 +110,15 @@ export function SettingsPanel() {
         <p className="-mt-1 mb-1 shrink-0 text-right text-12 text-fg-muted">
           Another app already uses {settings.paletteHotkey}. Pick another
         </p>
+      )}
+      {modules.storage && (
+        <Row label="Clean caches weekly">
+          <Toggle
+            label="Clean caches weekly"
+            checked={settings.cleanup.weekly}
+            onChange={(v) => commands.setCleanupWeekly(v)}
+          />
+        </Row>
       )}
       <Row label="Start with Windows">
         <Toggle

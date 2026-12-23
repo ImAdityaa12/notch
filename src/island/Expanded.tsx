@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useLayoutEffect, useRef, useState, type ComponentType } from "react";
 import { timeOfDay } from "../lib/format";
 import { useNow } from "../lib/hooks";
+import { CleanupPanel } from "../modules/Cleanup";
 import { ClipboardPanel } from "../modules/Clipboard";
 import { HomePanel } from "../modules/Home";
 import { NotificationsPanel } from "../modules/Notifications";
@@ -40,8 +41,8 @@ export function Expanded({ onHeight }: { onHeight: (h: number) => void }) {
 
   const tabs = availableTabs({ settings });
   const current = tabs.includes(tab) ? tab : tabs[0];
-  // Settings sits to the right of every tab.
-  const key = panel === "settings" ? "settings" : current;
+  // Settings sits to the right of every tab; cleanup opens from System.
+  const key = panel === "tabs" ? current : panel;
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -59,7 +60,7 @@ export function Expanded({ onHeight }: { onHeight: (h: number) => void }) {
   };
 
   const toggleSettings = () => {
-    const opening = panel !== "settings";
+    const opening = panel === "tabs";
     setDir(opening ? 1 : -1);
     set({ panel: opening ? "settings" : "tabs" });
   };
@@ -69,12 +70,12 @@ export function Expanded({ onHeight }: { onHeight: (h: number) => void }) {
   return (
     <div ref={ref} className="flex flex-col gap-3 p-4">
       <div className="flex h-10 items-center justify-between">
-        {panel === "settings" ? (
+        {panel !== "tabs" ? (
           <div className="flex items-center gap-1">
             <IconButton label="Back" className="size-7" onClick={toggleSettings}>
               <ChevronLeft {...icon} />
             </IconButton>
-            <span className="text-13 text-fg">Settings</span>
+            <span className="text-13 text-fg">{panel === "settings" ? "Settings" : "Storage"}</span>
           </div>
         ) : (
           <TabRow tabs={tabs} active={current} onChange={go} />
@@ -83,9 +84,9 @@ export function Expanded({ onHeight }: { onHeight: (h: number) => void }) {
           <span className="pr-1 font-mono text-12 whitespace-nowrap text-fg-muted tabular">
             {timeOfDay(new Date(now))}
           </span>
-          {panel !== "settings" && <SearchButton />}
-          {panel !== "settings" && <ThemeButton />}
-          {panel !== "settings" && (
+          {panel === "tabs" && <SearchButton />}
+          {panel === "tabs" && <ThemeButton />}
+          {panel === "tabs" && (
             <IconButton label="Settings" className="size-7" onClick={toggleSettings}>
               <Settings {...icon} />
             </IconButton>
@@ -102,7 +103,7 @@ export function Expanded({ onHeight }: { onHeight: (h: number) => void }) {
             animate="center"
             exit="exit"
           >
-            {panel === "settings" ? <SettingsPanel /> : <Panel />}
+            {panel === "settings" ? <SettingsPanel /> : panel === "cleanup" ? <CleanupPanel /> : <Panel />}
           </motion.div>
         </AnimatePresence>
       </div>

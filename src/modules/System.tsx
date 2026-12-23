@@ -17,6 +17,7 @@ import { GooSlider } from "../island/GooSlider";
 import { IconButton, icon } from "../island/ui";
 import { commands } from "../lib/bridge";
 import { duration, names } from "../lib/format";
+import { CleanupRow } from "./Cleanup";
 import { recording, useIsland, type Power, type Privacy, type Volume } from "../store/island";
 
 export function VolumeIcon({ volume }: { volume: Volume | null }) {
@@ -57,6 +58,7 @@ export function SystemPanel() {
   const devices = useIsland((s) => s.devices);
   const privacy = useIsland((s) => s.privacy);
   const showDevices = useIsland((s) => s.settings.modules.devices);
+  const showStorage = useIsland((s) => s.settings.modules.storage);
 
   const nudgeVolume = (v: number) => {
     useIsland.getState().set({ volume: { level: v, muted: volume?.muted ?? false } });
@@ -133,6 +135,7 @@ export function SystemPanel() {
             )}
           </div>
         ))}
+      {showStorage && <CleanupRow />}
     </div>
   );
 }

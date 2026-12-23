@@ -6,8 +6,10 @@ import {
   BatteryCharging,
   BatteryWarning,
   Bell,
+  BrushCleaning,
   Camera,
   Download,
+  HardDrive,
   Headphones,
   Mic,
   TimerOff,
@@ -142,7 +144,7 @@ export function AlertView() {
   const timer = useIsland((s) => s.timer);
   const devices = useIsland((s) => s.devices);
   const shelfOn = useIsland((s) => s.settings.modules.shelf);
-  const { dismissAlert, timerStart } = useIsland.getState();
+  const { dismissAlert, timerStart, set } = useIsland.getState();
   if (!alert) return null;
 
   let tile: ReactNode;
@@ -191,6 +193,33 @@ export function AlertView() {
         </>
       );
       break;
+
+    case "storage-low":
+      tile = <HardDrive {...icon} className="text-danger" />;
+      title = "Storage low";
+      detail = `${Math.max(0, Math.round(alert.percent))}% free · ${bytes(alert.free)}`;
+      actions = (
+        <Button
+          variant="primary"
+          onClick={act(() => {
+            set({ open: true, panel: "cleanup" });
+            commands.storageRefresh(60_000);
+          })}
+        >
+          Clean
+        </Button>
+      );
+      break;
+
+    case "storage-freed": {
+      tile = <BrushCleaning {...icon} className="text-live" />;
+      title = `Freed ${bytes(alert.freed)}`;
+      const first = alert.skipped[0];
+      detail = first
+        ? `${first.name} waited: ${first.reason.toLowerCase()}${alert.skipped.length > 1 ? ` and ${alert.skipped.length - 1} more` : ""}`
+        : "Caches cleared";
+      break;
+    }
 
     case "device": {
       const battery = devices.find((d) => d.id === alert.deviceId)?.battery ?? null;

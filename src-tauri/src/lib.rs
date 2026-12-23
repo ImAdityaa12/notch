@@ -20,6 +20,12 @@ pub(crate) fn spawn<F: FnOnce() + Send + 'static>(name: &str, f: F) {
     let _ = std::thread::Builder::new().name(format!("notch-{name}")).spawn(f);
 }
 
+/// When this process was started as the elevated cleanup helper (system
+/// files, PLAN.md section 13f): its exit code. None for a normal start.
+pub fn elevated() -> Option<i32> {
+    sources::storage::elevated_main()
+}
+
 pub fn run() {
     tauri::Builder::default()
         // A second launch opens the settings of the running copy instead of
@@ -59,6 +65,10 @@ pub fn run() {
             running::apps_running,
             running::app_activate,
             apps::apps_refresh,
+            sources::storage::storage_scan,
+            sources::storage::storage_clean,
+            sources::storage::storage_clean_system,
+            sources::storage::storage_stop,
         ])
         .setup(|app| {
             settings::setup(app.handle());

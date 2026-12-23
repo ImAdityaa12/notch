@@ -4,6 +4,8 @@ import { listen } from "@tauri-apps/api/event";
 import {
   useIsland,
   type AppEntry,
+  type Choice,
+  type CleanProgress,
   type Clip,
   type Device,
   type Download,
@@ -14,6 +16,7 @@ import {
   type Settings,
   type ShelfItem,
   type ScreenFrame,
+  type Storage,
   type Stats,
   type Wallpaper,
   type Volume,
@@ -104,6 +107,58 @@ export const commands = {
   },
   appsRefresh: () => call("apps_refresh"),
 
+  /* Storage cleanup (PLAN.md section 13). */
+  storageScan: () => call("storage_scan"),
+  /** Measure again if the last scan is older than `ms`. */
+  storageRefresh: (ms = 2 * 60_000) => {
+    const s = useIsland.getState().storage;
+    if (!s || (!s.scanning && Date.now() - (s.scannedAt ?? 0) > ms)) commands.storageScan();
+  },
+  storageStop: () => call("storage_stop"),
+  /** Ask to clean: the undo pill counts down, then the clean starts. The
+   *  countdown lives here, not in the pill, so closing the island does not
+   *  lose it. */
+  cleanRequest: (ids: string[], bytes: number, label: string, system = false) => {
+    if (ids.length === 0) return;
+    clearTimeout(pendingTimer);
+    const id = ++pendingSeq;
+    useIsland.getState().set({
+      cleanPending: { id, ids, system, bytes, label, endsAt: Date.now() + UNDO_MS, remainingMs: UNDO_MS },
+      cleanResult: null,
+    });
+    pendingTimer = setTimeout(() => commitClean(id), UNDO_MS);
+  },
+  cleanUndo: () => {
+    clearTimeout(pendingTimer);
+    useIsland.getState().set({ cleanPending: null });
+  },
+  /** Hold the countdown while the pointer or focus is on the pill. */
+  cleanHold: (on: boolean) => {
+    const s = useIsland.getState();
+    const p = s.cleanPending;
+    if (!p) return;
+    if (on && p.endsAt !== null) {
+      clearTimeout(pendingTimer);
+      s.set({ cleanPending: { ...p, endsAt: null, remainingMs: Math.max(0, p.endsAt - Date.now()) } });
+    } else if (!on && p.endsAt === null) {
+      s.set({ cleanPending: { ...p, endsAt: Date.now() + p.remainingMs } });
+      pendingTimer = setTimeout(() => commitClean(p.id), p.remainingMs);
+    }
+  },
+  setCleanupChoice: (id: string, choice: Choice) => {
+    const s = useIsland.getState();
+    const cur = s.settings;
+    const cleanup = { ...cur.cleanup, choices: { ...cur.cleanup.choices, [id]: choice } };
+    s.set({ settings: { ...cur, cleanup } });
+    call("set_settings", { patch: { cleanup: { choices: { [id]: choice } } } });
+  },
+  setCleanupWeekly: (weekly: boolean) => {
+    const s = useIsland.getState();
+    const cur = s.settings;
+    s.set({ settings: { ...cur, cleanup: { ...cur.cleanup, weekly } } });
+    call("set_settings", { patch: { cleanup: { weekly } } });
+  },
+
   /** Open app search. It takes the keyboard once it shows. */
   paletteOpen: () => {
     const s = useIsland.getState();
@@ -138,6 +193,59 @@ export const commands = {
     ).then(done, done);
   },
 };
+
+/** How long the undo pill waits before a clean starts. */
+export const UNDO_MS = 5000;
+let pendingTimer: ReturnType<typeof setTimeout> | undefined;
+let pendingSeq = 0;
+
+function commitClean(id: number) {
+  const s = useIsland.getState();
+  const p = s.cleanPending;
+  if (!p || p.id !== id) return;
+  // Show the bar at once; Rust's progress follows.
+  s.set({
+    cleanPending: null,
+    cleanResult: null,
+    cleaning: { active: true, label: "", freed: 0, total: p.bytes, done: 0, count: p.ids.length },
+  });
+  if (!inApp) return demoClean(p.bytes);
+  call(p.system ? "storage_clean_system" : "storage_clean", { ids: p.ids });
+}
+
+/** In the browser preview, pretend to clean so the bar can be seen. */
+function demoClean(total: number) {
+  const labels = ["npm cache", "Chrome cache", "Temporary files", "Shader caches"];
+  let freed = 0;
+  const step = setInterval(() => {
+    const s = useIsland.getState();
+    freed = Math.min(total, freed + total / 24);
+    const done = Math.min(labels.length, Math.floor((freed / total) * labels.length));
+    if (freed >= total) {
+      clearInterval(step);
+      s.set({ cleaning: { active: false, label: "", freed, total, done, count: labels.length } });
+      finished({ freed, skipped: [{ name: "Edge cache", reason: "Edge was open" }], auto: false, cancelled: false });
+      return;
+    }
+    s.set({ cleaning: { active: true, label: labels[done] ?? "", freed, total, done, count: labels.length } });
+  }, 160);
+}
+
+type CleanDone = {
+  freed: number;
+  skipped: { name: string; reason: string }[];
+  auto: boolean;
+  cancelled: boolean;
+};
+
+function finished(d: CleanDone) {
+  const s = useIsland.getState();
+  s.set({ cleanResult: { freed: d.freed, skipped: d.skipped, cancelled: d.cancelled, atMs: Date.now() } });
+  // The list shows the result itself while it is open.
+  const watching = s.open && s.panel === "cleanup";
+  if (d.auto && d.freed === 0 && d.skipped.length === 0) return;
+  if (!watching || d.auto) s.raise({ kind: "storage-freed", freed: d.freed, skipped: d.skipped }, 6000);
+}
 
 /** When the app list was last read; Rust reads it once at startup. */
 let appsReadAt = Date.now();
@@ -317,6 +425,8 @@ const handlers: Handlers = {
   "stats://snapshot": (p) => store().set({ stats: p as Stats }),
   "glass://wallpaper": (p) => store().set({ wallpaper: p as Wallpaper }),
   "glass://frame": (p) => store().set({ screenFrame: p as ScreenFrame }),
+  "storage://state": (p) => store().set({ storage: p as Storage }),
+  "storage://progress": (p) => store().set({ cleaning: p as CleanProgress }),
   "system://fullscreen": (p) => store().set({ fullscreen: p as boolean }),
   "system://away": (p) => store().set({ away: p as boolean }),
 };
@@ -357,6 +467,11 @@ const events: Record<string, (payload: never) => void> = {
       d.connected ? 4000 : 2400,
     ),
 
+  "storage://low": (d: { percent: number; free: number }) => {
+    if (store().settings.modules.storage) store().raise({ kind: "storage-low", percent: d.percent, free: d.free }, 8000);
+  },
+  "storage://done": (d: CleanDone) => finished(d),
+
   "notifications://new": (n: Notice) =>
     store().raise(
       {
@@ -371,7 +486,18 @@ const events: Record<string, (payload: never) => void> = {
     ),
 };
 
-export async function connect() {
+let connected: Promise<void> | null = null;
+
+/** Attach the listeners and replay the snapshot. Once: React's StrictMode
+ *  runs the effect that calls this twice in development, and a second set
+ *  of listeners would run every toggle twice (Ctrl+K would open app search
+ *  and close it again at once). */
+export function connect() {
+  connected ??= attach();
+  return connected;
+}
+
+async function attach() {
   if (!inApp) return;
   await Promise.all([
     ...Object.entries(handlers).map(([event, fn]) =>

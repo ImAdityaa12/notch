@@ -188,6 +188,12 @@ The panel has a tab row (Media, Timer, Shelf, Clipboard), shown only when more t
 | **Bluetooth audio connected** | Device name and battery via `Windows.Devices.Bluetooth` |
 | **Next calendar event** | Outlook or Google Calendar, later and optional |
 
+### Phase 4: storage
+
+| Feature | What it does |
+|---|---|
+| **Storage cleanup** | Finds the caches and build folders on this device, shows their sizes and clears them. Adapts to each person's PC through a rule catalog. See section 13. |
+
 ### Always on
 
 - Hides automatically while a fullscreen game, video or presentation runs (`SHQueryUserNotificationState`)
@@ -213,7 +219,9 @@ notch/
 │  │     ├─ keys.rs         Caps Lock / Num Lock
 │  │     ├─ clipboard.rs
 │  │     ├─ downloads.rs
-│  │     └─ notifications.rs
+│  │     ├─ notifications.rs
+│  │     └─ storage.rs      cleanup: detect, measure, clean (section 13)
+│  ├─ cleanup-rules.json    the rule catalog (section 13)
 │  └─ tauri.conf.json       transparent, no decorations, skipTaskbar
 └─ src/
    ├─ styles/tokens.css     section 4
@@ -245,6 +253,7 @@ notch/
 | M4 | Tabs, Timer, Shelf, Clipboard | Tab transitions match section 6b; drag in and out of the shelf works with Explorer and the browser |
 | M5 | Fullscreen hide, settings, tray, autostart, notifications | Hides while a fullscreen game or video runs; settings persist |
 | M6 | Polish and release | unslop audit pass with an empty list; performance budget met; signed installer on GitHub Releases |
+| M7 | Storage cleanup | Rule catalog loads; only rules that match the device appear; dry run shows sizes; cleaning frees space without touching anything on the never list; tested on a PC with and one without Docker, Node and Python |
 
 ### Performance budget
 
@@ -263,6 +272,7 @@ notch/
 | Some players don't publish to SMTC | List the ones that work in the README; a fallback is out of scope |
 | WebView2 transparency and click-through edge cases | Built into M1 so problems surface first |
 | An all-day idle loop costs battery | CSS compositor animation, plus the pause rules in section 5 |
+| Cleanup deletes something a person needed | Clean only folders that a rule names, never follow links or junctions, keep a hard-coded never list that no rule can override, dry run before every clean, log every deletion (section 13) |
 
 ---
 
@@ -285,6 +295,7 @@ notch/
 | M4 | Tabs, Timer, Shelf, Clipboard | Done. Tabs became icons with the active label (five did not fit as text). Shelf with drop in, native drag out (`drag` crate) and a saved list; clipboard history with image thumbnails and private-content skipping; downloads from partial files |
 | M5 | Fullscreen hide, settings, tray, autostart, notifications | Done. Settings view and JSON file, tray Settings / Pause / Quit, autostart through the HKCU Run key, notifications through `UserNotificationListener` (access was granted unpackaged on the dev machine; other Windows builds may need MSIX). Also mic and camera in use, Bluetooth audio connect and battery |
 | M6 | Polish and release | Not started |
+| M7 | Storage cleanup | Built (section 13). Catalog of 21 rules, project scan grouped by git repository, growth watch, never list and log in code, undo pill before every clean, flux progress bar, one admin prompt for system files, Docker disk compaction. Dry run tested on the dev PC (Node, Python, Rust, Docker installed, Docker not running). Not yet tested: a PC without Docker, Node and Python, a real system-files clean through the admin prompt, and compaction |
 
 Not built: the optional calendar module (section 7, phase 3).
 
@@ -301,3 +312,126 @@ Tested in the running app (Dec 2026): brightness read and set, clipboard text an
 | Release executable | 3.7 MB | |
 
 The CPU budget is borderline and the memory budget was not realistic for WebView2, which alone takes 150 to 250 MB. Options to cut idle CPU further: run the calm breath only for a short time after each activity, or make it a setting.
+
+---
+
+## 13. Storage cleanup
+
+Notch finds what is filling the disk on this PC, shows the sizes and clears it. Every PC has different tools installed, so the cleanup list is data, not code. A rule catalog ships with the app. On each device Notch checks which rules apply, measures them, and the person decides what gets cleaned.
+
+### 13a. The rule catalog
+
+Each rule says how to recognise an item, where it lives and how to clean it. The catalog lives in `src-tauri/cleanup-rules.json` and is built into the app. Supporting a new app means adding a rule, not writing code.
+
+```json
+{
+  "id": "npm-cache",
+  "name": "npm cache",
+  "tier": "safe",
+  "detect": { "command": "npm" },
+  "location": { "ask": "npm config get cache", "fallback": "%LOCALAPPDATA%\\npm-cache" },
+  "clean": { "run": "npm cache clean --force" }
+}
+```
+
+A rule with conditions, for a browser:
+
+```json
+{
+  "id": "chrome-cache",
+  "name": "Chrome cache",
+  "tier": "safe",
+  "detect": { "folder": "%LOCALAPPDATA%\\Google\\Chrome\\User Data" },
+  "location": { "glob": "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\{Cache,Code Cache,GPUCache}" },
+  "clean": { "delete": "contents" },
+  "when": { "appClosed": "chrome.exe" }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `detect` | Whether this device has the item: a command on PATH, a folder, a registry key or a running process. A rule that does not match never appears, so a PC without Docker never sees the Docker rule. |
+| `location` | Where the item is. Ask the tool when it can say (`npm config get cache`, `uv cache dir`, `pip cache dir`, `yarn cache dir`, `pnpm store path`), because people move their caches. Otherwise a fallback path with environment variables. |
+| `clean` | The tool's own clean command where one exists, so the tool cleans itself properly. Otherwise delete the files inside the location, with an optional "older than N days" filter. |
+| `when` | Conditions: the app must be closed (browsers), a service must be running (Docker), admin is needed (system folders). |
+| `tier` | `safe` cleans without asking, `ask` shows a prompt, `never` only reports the size. The tier is the default until the person chooses (13d). |
+
+BleachBit's CleanerML and the community `winapp2.ini` already describe hundreds of apps this way. Use them as references for paths, and check their licenses before copying any rules.
+
+### 13b. Clear all of it, no size limit
+
+A cache is only a copy of something that can be downloaded or rebuilt again, so a clean clears every real cache completely, whatever its size. There is no minimum size per item.
+
+The cost is time and data, not lost work: the next install, build or Docker pull downloads everything again, and games stutter briefly while their shader cache rebuilds. On mobile data that matters, so a full clean does not run at every sign-in. It runs:
+
+- when free space falls below 10% of the drive,
+- on a weekly schedule, if the person turns it on,
+- or when the person presses Clean.
+
+### 13c. Starting catalog (Windows)
+
+| Item | Tier | How to clean | Notes |
+|---|---|---|---|
+| npm cache | safe | `npm cache clean --force` | |
+| Yarn cache | safe | `yarn cache clean` | Yarn 2+ exception: some projects run straight from the cache. Detect it and skip or warn, see 13f |
+| pnpm store | safe | `pnpm store prune` | |
+| uv cache | safe | `uv cache clean` | |
+| pip cache | safe | `pip cache purge` | |
+| Cargo registry cache | safe | delete `~\.cargo\registry\cache` | |
+| Gradle caches | safe | delete `~\.gradle\caches` | Only while no Gradle daemon runs |
+| Docker build cache | safe | `docker builder prune -a -f` | Only while Docker runs |
+| Unused Docker images | safe | `docker image prune -a -f` | Removes only images no container uses |
+| User Temp | safe | delete files in `%TEMP%` | Skip files in use |
+| NVIDIA and AMD shader caches | safe | delete `NVIDIA\DXCache`, `GLCache`, `AMD\DxCache` | Games rebuild them |
+| Browser caches (Chrome, Edge, Brave, Firefox) | safe | delete only `Cache`, `Code Cache`, `GPUCache` in each profile | Only while that browser is closed. Never the profile folder itself |
+| Editor caches (VS Code, Cursor and similar) | safe | delete only `Cache`, `CachedData`, `GPUCache` | Never `User` or `globalStorage` |
+| Windows Update downloads | safe, admin | delete `C:\Windows\SoftwareDistribution\Download` | Behind the "clean system files" button, 13f |
+| Windows Temp | safe, admin | delete files in `C:\Windows\Temp` | Same button |
+| Project build folders | ask | delete the folder | Found by the scan in 13e |
+| Docker disk compaction | ask, admin | prune, stop Docker, `wsl --shutdown`, `diskpart` `compact vdisk` | Docker's disk file never shrinks by itself. Manual button only |
+
+### 13d. Each person's choices
+
+For each rule the person picks always clean, ask me or never, and the choice is saved with the other settings (`settings.rs`). A new rule starts at its tier. Notch never changes a choice the person made.
+
+### 13e. Finding what no rule names
+
+**Project build folders.** Rules cannot list everyone's projects, so Notch scans the user's folders for build output, recognised by a marker file next to it:
+
+| Folder | Marker next to it |
+|---|---|
+| `node_modules`, `.next`, `.turbo`, `dist`, `build` | `package.json` |
+| `target` | `Cargo.toml` |
+| `.gradle`, `build` | `build.gradle` or `settings.gradle` |
+| `venv`, `.venv`, `__pycache__` | `pyproject.toml`, `requirements.txt` or a `.py` file |
+
+These are in the `ask` tier, and each one shows when its project was last changed, so "not touched for 30 days" is the obvious pick. A project whose app is running from that folder is skipped.
+
+**Growth watch.** Notch saves the size of each large folder at every scan. When a folder that no rule names grows fast, for example by 20 GB in a week, Notch reports it with its path and never deletes it. This is how an app caching a copy of another PC's `pagefile.sys` was found during testing.
+
+### 13f. Safety rules
+
+These live in the cleaning code, not in the catalog, so no rule can override them.
+
+- **Dry run first.** Every clean starts by measuring and showing what will be removed.
+- **Stay inside the rule.** Delete only inside the folder a rule names. Never follow links or junctions.
+- **Skip what is in use.** A locked file is skipped, never forced.
+- **Apps must be closed** where a rule says so. If the app is open, the item waits for the next clean.
+- **Yarn 2+:** if any project has `.yarnrc.yml` with the global cache on, warn before clearing the Yarn cache. Those projects need `yarn install` afterwards.
+- **One admin prompt.** Items that need admin are grouped behind a single "clean system files" button and never run in the background.
+- **Never list**, whatever the catalog says: Docker containers and volumes, browser profile folders (logins and cookies), editor `User` and `globalStorage` folders (settings and chat history), Documents, Desktop, Pictures, Downloads, and Windows `Prefetch` (it speeds up app starts and frees almost nothing).
+- **Not a cleanup task:** the page file. Notch can point out when Windows has made it large and link to the setting, but it never deletes or resizes it.
+- **Log** every deletion with its path, size and time (`cleanup.log` in the app's data folder, one line per folder cleaned).
+
+### 13g. Privacy
+
+Scanning, measuring and cleaning all happen on the device. Folder paths and sizes are never sent anywhere. If the catalog is later updated over the network, updates are signed, so nobody can push a harmful rule.
+
+### 13h. In the island
+
+| State | What it shows |
+|---|---|
+| **Alert** | "Storage low · 8% free" when free space falls below 10%, with a Clean button |
+| **Expanded, System tab** | A "Clean up 23.4 GB" row. Opening it lists each item with its size and a switch, project folders under their own heading |
+| **Compact** | While cleaning, the amount freed so far and a small flux bar |
+| **Alert, after** | "Freed 12.4 GB", plus a short note for any item that was skipped because its app was open |

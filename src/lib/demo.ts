@@ -1,6 +1,7 @@
 // Browser-only preview data, so the design can be checked without the app.
 // Open http://localhost:1420/?view=media. The views are listed in VIEWS.
-import { useIsland, type Clip, type Media, type ShelfItem } from "../store/island";
+import { commands } from "./bridge";
+import { useIsland, type Clip, type Media, type ShelfItem, type Storage } from "../store/island";
 
 export const VIEWS = [
   "idle",
@@ -30,7 +31,53 @@ export const VIEWS = [
   "notification",
   "download-done",
   "device",
+  "cleanup",
+  "cleanup-pending",
+  "cleanup-cleaning",
+  "cleaning",
+  "storage-low",
+  "storage-freed",
 ] as const;
+
+const GB = 1024 ** 3;
+const MB = 1024 ** 2;
+const item = (over: Partial<Storage["items"][number]> & Pick<Storage["items"][number], "id" | "name" | "group">) => ({
+  tier: "safe" as const,
+  size: 0,
+  path: null,
+  count: 1,
+  note: null,
+  blocked: null,
+  warn: null,
+  admin: false,
+  manual: false,
+  ageDays: null,
+  ...over,
+});
+
+const storage: Storage = {
+  scanning: false,
+  scannedAt: Date.now(),
+  free: 41.2 * GB,
+  total: 476 * GB,
+  items: [
+    item({ id: "chrome-cache", name: "Chrome cache", group: "browser", size: 5.1 * GB, count: 28 }),
+    item({ id: "cursor-cache", name: "Cursor cache", group: "editor", size: 1.7 * GB, count: 4, blocked: "Close Cursor first" }),
+    item({ id: "pnpm-store", name: "pnpm store", group: "dev", size: 971 * MB, path: "C:\\Users\\me\\AppData\\Local\\pnpm\\store" }),
+    item({ id: "pip-cache", name: "pip cache", group: "dev", size: 675 * MB, path: "C:\\Users\\me\\AppData\\Local\\pip\\Cache" }),
+    item({ id: "yarn-cache", name: "Yarn cache", group: "dev", size: 312 * MB, warn: "2 projects run from this cache and will need yarn install" }),
+    item({ id: "user-temp", name: "Temporary files", group: "temp", size: 172 * MB }),
+    item({ id: "docker-build-cache", name: "Docker build cache", group: "docker", size: null, blocked: "Start Docker to measure and clean" }),
+    item({ id: "gpu-shader-cache", name: "Shader caches", group: "gpu", size: 15 * MB, note: "Games rebuild them" }),
+    item({ id: "project:a", name: "10xlms-platform", group: "project", tier: "ask", size: 33.4 * GB, ageDays: 0, note: ".next, node_modules" }),
+    item({ id: "project:b", name: "local-kvm-switcher", group: "project", tier: "ask", size: 1.2 * GB, ageDays: 41, note: "target" }),
+    item({ id: "project:c", name: "notch", group: "project", tier: "ask", size: 17.2 * GB, ageDays: 0, note: "node_modules, target", blocked: "Its app is running" }),
+    item({ id: "windows-update-downloads", name: "Windows Update downloads", group: "system", size: 1.4 * GB, admin: true }),
+    item({ id: "windows-temp", name: "Windows temporary files", group: "system", size: 13 * MB, admin: true }),
+    item({ id: "docker-disk", name: "Docker disk", group: "system", tier: "ask", size: 4.2 * GB, admin: true, manual: true, note: "Docker's disk file never shrinks by itself. Compacting stops Docker and WSL" }),
+  ],
+  growth: [{ path: "C:\\Users\\me\\AppData\\Local\\RemoteSync", size: 38 * GB, grew: 21 * GB, days: 6 }],
+};
 
 const media: Media = {
   hasSession: true,
@@ -81,6 +128,7 @@ export function seedDemo() {
     clips,
     devices: [{ id: "bt1", name: "Pixel Buds Pro", battery: 80 }],
     notificationAccess: "allowed",
+    storage,
     apps: [
       { id: "chrome", name: "Google Chrome" },
       { id: "spotify", name: "Spotify" },
@@ -199,6 +247,31 @@ export function seedDemo() {
       break;
     case "device":
       s.raise({ kind: "device", deviceId: "bt1", name: "Pixel Buds Pro", connected: true }, 1e9);
+      break;
+    case "cleanup":
+      s.set({ open: true, panel: "cleanup", media: paused });
+      break;
+    case "cleanup-pending":
+      s.set({ open: true, panel: "cleanup", media: paused });
+      commands.cleanRequest(["chrome-cache", "pnpm-store"], 6.1 * GB, "Freeing 6.1 GB");
+      commands.cleanHold(true);
+      break;
+    case "cleanup-cleaning":
+      s.set({
+        open: true,
+        panel: "cleanup",
+        media: paused,
+        cleaning: { active: true, label: "Chrome cache", freed: 2.4 * GB, total: 6.1 * GB, done: 1, count: 4 },
+      });
+      break;
+    case "cleaning":
+      s.set({ media: paused, cleaning: { active: true, label: "Chrome cache", freed: 2.4 * GB, total: 6.1 * GB, done: 1, count: 4 } });
+      break;
+    case "storage-low":
+      s.raise({ kind: "storage-low", percent: 8.4, free: 40 * GB }, 1e9);
+      break;
+    case "storage-freed":
+      s.raise({ kind: "storage-freed", freed: 12.4 * GB, skipped: [{ name: "Edge cache", reason: "Edge was open" }] }, 1e9);
       break;
   }
 }

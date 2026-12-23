@@ -3,6 +3,7 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { commands, inApp } from "../lib/bridge";
 import { cn } from "../lib/format";
+import { CleaningBubble, CleaningCompact } from "../modules/Cleanup";
 import { DownloadBubble, DownloadCompact } from "../modules/Downloads";
 import { MediaBubble, MediaCompact, MediaWash } from "../modules/NowPlaying";
 import { Palette } from "../modules/Palette";
@@ -45,6 +46,7 @@ const SIZE: Record<Exclude<ViewKind, "expanded" | "palette">, { w: number; h: nu
   media: { w: 160, h: 32, r: 16 },
   timer: { w: 200, h: 36, r: 18 },
   download: { w: 240, h: 36, r: 18 },
+  cleaning: { w: 260, h: 36, r: 18 },
   volume: { w: 240, h: 36, r: 18 },
   brightness: { w: 240, h: 36, r: 18 },
   privacy: { w: 288, h: 36, r: 18 },
@@ -191,7 +193,7 @@ export function Island() {
       if (s.panel !== "tabs") s.set({ panel: "tabs" });
       return;
     }
-    if (s.panel === "settings" || s.dragOver) return;
+    if (s.panel !== "tabs" || s.dragOver) return;
     const tabs = availableTabs(s);
     if (s.media?.playing) s.set({ tab: "home" });
     else if (!tabs.includes(s.tab)) s.set({ tab: tabs[0] });
@@ -368,6 +370,7 @@ export function Island() {
 function Bubble({ kind }: { kind: Persistent }) {
   if (kind === "media") return <MediaBubble />;
   if (kind === "download") return <DownloadBubble />;
+  if (kind === "cleaning") return <CleaningBubble />;
   return <TimerRing size={20} stroke={2} />;
 }
 
@@ -399,6 +402,8 @@ function Content({
       return <PrivacyOsd />;
     case "download":
       return <DownloadCompact />;
+    case "cleaning":
+      return <CleaningCompact />;
     case "charging":
       return <ChargingOsd />;
     case "unplugged":

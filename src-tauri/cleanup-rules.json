@@ -1,0 +1,210 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "id": "npm-cache",
+      "name": "npm cache",
+      "group": "dev",
+      "tier": "safe",
+      "detect": { "command": "npm" },
+      "location": { "ask": "npm config get cache", "fallback": "%LOCALAPPDATA%\\npm-cache" },
+      "clean": { "run": "npm cache clean --force" }
+    },
+    {
+      "id": "yarn-cache",
+      "name": "Yarn cache",
+      "group": "dev",
+      "tier": "safe",
+      "detect": { "command": "yarn" },
+      "location": { "ask": "yarn cache dir", "fallback": "%LOCALAPPDATA%\\Yarn\\Cache" },
+      "clean": { "run": "yarn cache clean" },
+      "check": "yarn-berry"
+    },
+    {
+      "id": "pnpm-store",
+      "name": "pnpm store",
+      "group": "dev",
+      "tier": "safe",
+      "detect": { "command": "pnpm" },
+      "location": { "ask": "pnpm store path", "fallback": "%LOCALAPPDATA%\\pnpm\\store" },
+      "clean": { "run": "pnpm store prune" }
+    },
+    {
+      "id": "uv-cache",
+      "name": "uv cache",
+      "group": "dev",
+      "tier": "safe",
+      "detect": { "command": "uv" },
+      "location": { "ask": "uv cache dir", "fallback": "%LOCALAPPDATA%\\uv\\cache" },
+      "clean": { "run": "uv cache clean" }
+    },
+    {
+      "id": "pip-cache",
+      "name": "pip cache",
+      "group": "dev",
+      "tier": "safe",
+      "detect": { "command": "pip" },
+      "location": { "ask": "pip cache dir", "fallback": "%LOCALAPPDATA%\\pip\\Cache" },
+      "clean": { "run": "pip cache purge" }
+    },
+    {
+      "id": "cargo-registry-cache",
+      "name": "Cargo registry cache",
+      "group": "dev",
+      "tier": "safe",
+      "detect": { "folder": "%USERPROFILE%\\.cargo\\registry\\cache" },
+      "location": { "paths": ["%USERPROFILE%\\.cargo\\registry\\cache"] },
+      "clean": { "delete": "contents" }
+    },
+    {
+      "id": "gradle-caches",
+      "name": "Gradle caches",
+      "group": "dev",
+      "tier": "safe",
+      "detect": { "folder": "%USERPROFILE%\\.gradle\\caches" },
+      "location": { "paths": ["%USERPROFILE%\\.gradle\\caches"] },
+      "clean": { "delete": "contents" },
+      "when": { "appClosed": ["java.exe", "javaw.exe"] }
+    },
+    {
+      "id": "docker-build-cache",
+      "name": "Docker build cache",
+      "group": "docker",
+      "tier": "safe",
+      "detect": { "command": "docker" },
+      "location": { "size": { "run": "docker system df --format \"{{.Type}}|{{.Reclaimable}}\"", "row": "Build Cache" } },
+      "clean": { "run": "docker builder prune -a -f" },
+      "when": { "serviceRunning": "docker info --format \"{{.ServerVersion}}\"", "serviceApp": "Docker Desktop.exe" }
+    },
+    {
+      "id": "docker-images",
+      "name": "Unused Docker images",
+      "group": "docker",
+      "tier": "safe",
+      "detect": { "command": "docker" },
+      "location": { "size": { "run": "docker system df --format \"{{.Type}}|{{.Reclaimable}}\"", "row": "Images" } },
+      "clean": { "run": "docker image prune -a -f" },
+      "when": { "serviceRunning": "docker info --format \"{{.ServerVersion}}\"", "serviceApp": "Docker Desktop.exe" }
+    },
+    {
+      "id": "user-temp",
+      "name": "Temporary files",
+      "group": "temp",
+      "tier": "safe",
+      "detect": { "folder": "%TEMP%" },
+      "location": { "paths": ["%TEMP%"] },
+      "clean": { "delete": "contents", "olderThanDays": 1 }
+    },
+    {
+      "id": "gpu-shader-cache",
+      "name": "Shader caches",
+      "group": "gpu",
+      "tier": "safe",
+      "detect": { "folder": ["%LOCALAPPDATA%\\NVIDIA\\DXCache", "%LOCALAPPDATA%\\NVIDIA\\GLCache", "%LOCALAPPDATA%\\AMD\\DxCache", "%LOCALAPPDATA%\\AMD\\GLCache", "%LOCALAPPDATA%\\D3DSCache"] },
+      "location": { "paths": ["%LOCALAPPDATA%\\NVIDIA\\DXCache", "%LOCALAPPDATA%\\NVIDIA\\GLCache", "%LOCALAPPDATA%\\AMD\\DxCache", "%LOCALAPPDATA%\\AMD\\GLCache", "%LOCALAPPDATA%\\D3DSCache"] },
+      "clean": { "delete": "contents" },
+      "note": "Games rebuild them"
+    },
+    {
+      "id": "chrome-cache",
+      "name": "Chrome cache",
+      "group": "browser",
+      "tier": "safe",
+      "detect": { "folder": "%LOCALAPPDATA%\\Google\\Chrome\\User Data" },
+      "location": { "glob": "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\{Cache,Code Cache,GPUCache}" },
+      "clean": { "delete": "contents" },
+      "when": { "appClosed": ["chrome.exe"] }
+    },
+    {
+      "id": "edge-cache",
+      "name": "Edge cache",
+      "group": "browser",
+      "tier": "safe",
+      "detect": { "folder": "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data" },
+      "location": { "glob": "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\{Cache,Code Cache,GPUCache}" },
+      "clean": { "delete": "contents" },
+      "when": { "appClosed": ["msedge.exe"] }
+    },
+    {
+      "id": "brave-cache",
+      "name": "Brave cache",
+      "group": "browser",
+      "tier": "safe",
+      "detect": { "folder": "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data" },
+      "location": { "glob": "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\*\\{Cache,Code Cache,GPUCache}" },
+      "clean": { "delete": "contents" },
+      "when": { "appClosed": ["brave.exe"] }
+    },
+    {
+      "id": "firefox-cache",
+      "name": "Firefox cache",
+      "group": "browser",
+      "tier": "safe",
+      "detect": { "folder": "%LOCALAPPDATA%\\Mozilla\\Firefox\\Profiles" },
+      "location": { "glob": "%LOCALAPPDATA%\\Mozilla\\Firefox\\Profiles\\*\\{cache2,startupCache}" },
+      "clean": { "delete": "contents" },
+      "when": { "appClosed": ["firefox.exe"] }
+    },
+    {
+      "id": "vscode-cache",
+      "name": "VS Code cache",
+      "group": "editor",
+      "tier": "safe",
+      "detect": { "folder": "%APPDATA%\\Code" },
+      "location": { "glob": "%APPDATA%\\Code\\{Cache,CachedData,GPUCache,Code Cache}" },
+      "clean": { "delete": "contents" },
+      "when": { "appClosed": ["Code.exe"] }
+    },
+    {
+      "id": "cursor-cache",
+      "name": "Cursor cache",
+      "group": "editor",
+      "tier": "safe",
+      "detect": { "folder": "%APPDATA%\\Cursor" },
+      "location": { "glob": "%APPDATA%\\Cursor\\{Cache,CachedData,GPUCache,Code Cache}" },
+      "clean": { "delete": "contents" },
+      "when": { "appClosed": ["Cursor.exe"] }
+    },
+    {
+      "id": "windsurf-cache",
+      "name": "Windsurf cache",
+      "group": "editor",
+      "tier": "safe",
+      "detect": { "folder": "%APPDATA%\\Windsurf" },
+      "location": { "glob": "%APPDATA%\\Windsurf\\{Cache,CachedData,GPUCache,Code Cache}" },
+      "clean": { "delete": "contents" },
+      "when": { "appClosed": ["Windsurf.exe"] }
+    },
+    {
+      "id": "windows-update-downloads",
+      "name": "Windows Update downloads",
+      "group": "system",
+      "tier": "safe",
+      "detect": { "folder": "%WINDIR%\\SoftwareDistribution\\Download" },
+      "location": { "paths": ["%WINDIR%\\SoftwareDistribution\\Download"] },
+      "clean": { "delete": "contents" },
+      "when": { "admin": true }
+    },
+    {
+      "id": "windows-temp",
+      "name": "Windows temporary files",
+      "group": "system",
+      "tier": "safe",
+      "detect": { "folder": "%WINDIR%\\Temp" },
+      "location": { "paths": ["%WINDIR%\\Temp"] },
+      "clean": { "delete": "contents", "olderThanDays": 1 },
+      "when": { "admin": true }
+    },
+    {
+      "id": "docker-disk",
+      "name": "Docker disk",
+      "group": "system",
+      "tier": "ask",
+      "detect": { "folder": ["%LOCALAPPDATA%\\Docker\\wsl\\disk", "%LOCALAPPDATA%\\Docker\\wsl\\data"] },
+      "location": { "paths": ["%LOCALAPPDATA%\\Docker\\wsl\\disk\\docker_data.vhdx", "%LOCALAPPDATA%\\Docker\\wsl\\data\\ext4.vhdx"] },
+      "clean": { "compact": true },
+      "when": { "admin": true, "manual": true },
+      "note": "Docker's disk file never shrinks by itself. Compacting stops Docker and WSL"
+    }
+  ]
+}
