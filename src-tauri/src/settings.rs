@@ -31,6 +31,8 @@ pub struct Modules {
     pub storage: bool,
     /// Gmail accounts: the Mail tab and new mail alerts.
     pub mail: bool,
+    /// Hold to talk. Off until the user turns it on: it uses the microphone.
+    pub dictation: bool,
 }
 
 impl Default for Modules {
@@ -46,6 +48,7 @@ impl Default for Modules {
             privacy: true,
             storage: true,
             mail: true,
+            dictation: false,
         }
     }
 }
@@ -79,6 +82,36 @@ pub struct Settings {
     pub cleanup: Cleanup,
     /// Gmail accounts and their choices (PLAN.md section 17).
     pub mail: Mail,
+    /// Dictation choices (PLAN.md section 14).
+    pub dictation: Dictation,
+}
+
+/// Dictation settings. The settings view shows only the shortcut so far; the
+/// rest are here for the voice test and for D5.
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Dictation {
+    /// Held while talking, like "Ctrl+Shift+Space". Empty turns it off.
+    pub hotkey: String,
+    /// A Windows device id. None: the default microphone.
+    pub microphone: Option<String>,
+    /// The speech model's file name, in the app's `dictation/models` folder.
+    pub model: String,
+    /// "auto", "en" or "hi", as Whisper names them.
+    pub language: String,
+}
+
+impl Default for Dictation {
+    fn default() -> Self {
+        Self {
+            hotkey: "Ctrl+Shift+Space".into(),
+            microphone: None,
+            // Understands English as well as plain Whisper does, and Hinglish
+            // far better, in Latin letters. It wants to be told "en" for both.
+            model: "ggml-hindi2hinglish-apex-q5_0.bin".into(),
+            language: "en".into(),
+        }
+    }
 }
 
 /// What the person chose for each cleanup rule, and the weekly schedule.
@@ -159,6 +192,7 @@ impl Default for Settings {
             position: None,
             cleanup: Cleanup::default(),
             mail: Mail::default(),
+            dictation: Dictation::default(),
         }
     }
 }
@@ -221,7 +255,13 @@ pub fn set_settings(app: AppHandle, state: State<SettingsState>, patch: Value) -
     if current.position != next.position {
         crate::island::reposition(&app);
     }
-    if current.palette_hotkey != next.palette_hotkey {
+    if current.modules.dictation != next.modules.dictation {
+        crate::dictation::switched(&app, next.modules.dictation);
+    }
+    if current.palette_hotkey != next.palette_hotkey
+        || current.dictation != next.dictation
+        || current.modules.dictation != next.modules.dictation
+    {
         crate::hotkey::refresh();
     }
     Ok(())
@@ -340,5 +380,21 @@ mod autostart {
             let _ = RegCloseKey(key);
             result.ok().map_err(std::io::Error::other)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A settings file from before dictation leaves it off, and keeps the rest.
+    #[test]
+    fn dictation_is_off_until_asked_for() {
+        let old = r#"{ "paletteHotkey": "Alt+K", "modules": { "timer": false } }"#;
+        let s: Settings = serde_json::from_str(old).unwrap();
+        assert!(!s.modules.dictation);
+        assert_eq!(s.dictation.hotkey, "Ctrl+Shift+Space");
+        assert_eq!(s.palette_hotkey, "Alt+K");
+        assert!(!s.modules.timer && s.modules.mail);
     }
 }

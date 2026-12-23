@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Notch voice test</title>
+<style>
+  html { scrollbar-gutter: stable; }
+  :root { color-scheme: dark; --bg: #101012; --card: #1a1a1d; --line: #2c2c31; --text: #f2f2f4; --soft: #a3a3ad; --red: #ff5a52; --green: #4cc27a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 40px 20px 80px; }
+  h1 { font-size: 22px; font-weight: 600; margin: 0 0 4px; }
+  h2 { font-size: 17px; font-weight: 600; margin: 48px 0 4px; }
+  p { margin: 0; color: var(--soft); max-width: 68ch; }
+  button { font: inherit; color: var(--text); background: #2a2a2f; border: 0; border-radius: 10px; padding: 9px 16px; cursor: pointer; }
+  button:hover { background: #35353b; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.main { background: var(--text); color: #111; font-weight: 600; }
+  button.main.on { background: var(--red); color: #fff; }
+  button.plain { background: none; color: var(--soft); padding: 9px 8px; }
+  button.plain:hover { color: var(--text); }
+  :focus-visible { outline: 2px solid #7aa7ff; outline-offset: 2px; }
+  .steps { display: flex; flex-wrap: wrap; gap: 6px; margin: 24px 0 12px; }
+  .steps button { width: 30px; height: 30px; padding: 0; border-radius: 8px; font-size: 13px; background: var(--card); color: var(--soft); font-variant-numeric: tabular-nums; }
+  .steps button.done { color: #0d1a12; background: var(--green); }
+  .steps button[aria-current="true"] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--text); }
+  .card { background: var(--card); border-radius: 16px; padding: 24px; }
+  .card .kind { color: var(--soft); font-size: 13px; }
+  .card .words { font-size: 25px; line-height: 1.35; min-height: 102px; margin: 6px 0 18px; text-wrap: pretty; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .meter { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; margin: 18px 0 10px; }
+  .meter i { display: block; height: 100%; width: 100%; transform: scaleX(0); transform-origin: left; background: var(--text); }
+  .note { font-size: 13px; min-height: 20px; }
+  .bad { color: #ff8d87; }
+  textarea { width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-top: 10px; resize: vertical; }
+  .scroll { overflow-x: auto; margin-top: 16px; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { font-weight: 400; color: var(--soft); font-size: 13px; }
+  th:first-child, td:first-child, th:last-child, td:last-child { text-align: left; }
+  .best { color: var(--green); font-weight: 600; }
+  .clip { border-top: 1px solid var(--line); padding: 14px 0; }
+  .clip dl { display: grid; grid-template-columns: 190px 1fr; gap: 3px 14px; margin: 6px 0 0; }
+  .clip dt { color: var(--soft); font-size: 13px; line-height: 1.75; }
+  .clip dd { margin: 0; overflow-wrap: anywhere; }
+  @media (max-width: 560px) { .clip dl { grid-template-columns: 1fr; } .clip dd { margin-bottom: 6px; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Voice test</h1>
+  <p>Read each sentence the way you normally talk. Then compare, and see which speech model understands you best. Your recordings stay on this PC.</p>
+
+  <div class="steps" id="steps" aria-label="Sentences"></div>
+  <section class="card">
+    <div class="kind" id="kind"></div>
+    <div class="words" id="words" lang="en"></div>
+    <div class="row">
+      <button class="main" id="record">Record</button>
+      <button id="play">Play</button>
+      <button id="next">Next</button>
+      <button class="plain" id="edit">I said it differently</button>
+    </div>
+    <textarea id="said" rows="2" hidden aria-label="What you really said"></textarea>
+    <div class="meter"><i id="level"></i></div>
+    <p class="note" id="note" role="status"></p>
+  </section>
+
+  <h2>Compare the models</h2>
+  <p>Takes a minute or two. You can compare as soon as a few sentences are recorded, and again later.</p>
+  <div class="row" style="margin-top:14px">
+    <button class="main" id="compare">Compare</button>
+    <button class="plain" id="delete">Delete my recordings</button>
+    <span class="note" id="progress" role="status"></span>
+  </div>
+  <div id="results"></div>
+</main>
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const el = (tag, text, className) => Object.assign(document.createElement(tag), { textContent: text ?? "", className: className ?? "" });
+let state, at = 0, recording = null, sound = null;
+
+async function ask(method, path, body) {
+  const r = await fetch(path, { method, body });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? "That did not work");
+  return r;
+}
+const note = (text, bad) => { $("note").textContent = text; $("note").classList.toggle("bad", !!bad); };
+
+function draw() {
+  const clip = state.clips[at];
+  $("steps").replaceChildren(...state.clips.map((c, i) => {
+    const b = el("button", i + 1, c.recorded ? "done" : "");
+    b.ariaLabel = `Sentence ${i + 1}${c.recorded ? ", recorded" : ""}`;
+    b.ariaCurrent = String(i === at);
+    b.onclick = () => go(i);
+    return b;
+  }));
+  $("kind").textContent = `${at + 1} of ${state.clips.length}, ${clip.group}`;
+  $("words").textContent = clip.said;
+  $("record").textContent = recording ? "Stop" : clip.recorded ? "Record again" : "Record";
+  $("record").classList.toggle("on", !!recording);
+  $("play").disabled = !clip.recorded || !!recording;
+  $("next").disabled = !!recording || at === state.clips.length - 1;
+  $("edit").disabled = !!recording;
+  $("compare").disabled = !!recording || !state.clips.some((c) => c.recorded);
+  $("delete").hidden = !state.clips.some((c) => c.recorded);
+}
+function go(i) {
+  if (recording) return;
+  sound?.pause();
+  at = i;
+  $("said").hidden = true;
+  note("");
+  draw();
+}
+
+/** 16 kHz mono, as the speech models want it. */
+function toWav(parts, rate) {
+  const n = parts.reduce((s, p) => s + p.length, 0);
+  const v = new DataView(new ArrayBuffer(44 + n * 2));
+  const put = (at, s) => [...s].forEach((c, i) => v.setUint8(at + i, c.charCodeAt(0)));
+  put(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); put(8, "WAVEfmt "); v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true); put(36, "data"); v.setUint32(40, n * 2, true);
+  let o = 44;
+  for (const p of parts) for (const s of p) { v.setInt16(o, Math.max(-1, Math.min(1, s)) * 32767, true); o += 2; }
+  return v.buffer;
+}
+
+async function start() {
+  sound?.pause();
+  $("record").disabled = true;
+  let stream;
+  try {
+    // Without the browser's own cleaning, to hear what Notch would hear.
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    const context = new AudioContext({ sampleRate: 16000 });
+    await context.audioWorklet.addModule("recorder.js");
+    const node = new AudioWorkletNode(context, "recorder");
+    const parts = [];
+    let loudest = 0;
+    node.port.onmessage = ({ data }) => {
+      parts.push(data);
+      const peak = data.reduce((m, s) => Math.max(m, Math.abs(s)), 0);
+      loudest = Math.max(loudest, peak);
+      $("level").style.transform = `scaleX(${Math.min(1, Math.sqrt(peak))})`;
+    };
+    context.createMediaStreamSource(stream).connect(node);
+    recording = { stream, context, parts, loudest: () => loudest };
+    note(`Listening with ${stream.getAudioTracks()[0].label}`);
+  } catch (e) {
+    stream?.getTracks().forEach((t) => t.stop());
+    note(e.name === "NotAllowedError" ? "Allow the microphone in your browser, then try again." : `The microphone did not start: ${e.message}`, true);
+  }
+  $("record").disabled = false;
+  draw();
+}
+
+async function stop() {
+  const { stream, context, parts, loudest } = recording;
+  // The end of the last word is still on its way.
+  await new Promise((r) => setTimeout(r, 150));
+  stream.getTracks().forEach((t) => t.stop());
+  await context.close();
+  recording = null;
+  $("level").style.transform = "";
+  const clip = state.clips[at];
+  try {
+    await ask("PUT", `clip/${clip.id}`, toWav(parts, context.sampleRate));
+    clip.recorded = true;
+    const quiet = loudest() < 0.02;
+    note(quiet ? "That was very quiet. Check your microphone and record it again." : "Saved.", quiet);
+  } catch (e) {
+    note(e.message, true);
+  }
+  draw();
+}
+
+$("record").onclick = () => (recording ? stop() : start());
+$("next").onclick = () => { go(at + 1); $("record").focus(); };
+$("play").onclick = () => {
+  sound?.pause();
+  sound = new Audio(`clip/${state.clips[at].id}?${Date.now()}`);
+  sound.play();
+};
+$("edit").onclick = () => {
+  $("said").hidden = !$("said").hidden;
+  $("said").value = state.clips[at].said;
+  if (!$("said").hidden) $("said").focus();
+};
+$("said").onchange = async () => {
+  const clip = state.clips[at];
+  const text = $("said").value.trim();
+  try {
+    await ask("PUT", `said/${clip.id}`, text);
+    clip.said = text || clip.text;
+    note("Saved what you said.");
+  } catch (e) {
+    note(e.message, true);
+  }
+  draw();
+};
+
+$("delete").onclick = async () => {
+  // A second press within a few seconds, instead of a dialog.
+  if ($("delete").dataset.sure !== "yes") {
+    $("delete").dataset.sure = "yes";
+    $("delete").textContent = "Press again to delete all of them";
+    setTimeout(() => { $("delete").dataset.sure = ""; $("delete").textContent = "Delete my recordings"; }, 4000);
+    return;
+  }
+  await ask("DELETE", "recordings");
+  await load();
+  note("Deleted.");
+};
+
+$("compare").onclick = async () => {
+  try { await ask("POST", "compare"); } catch (e) { $("progress").textContent = e.message; return; }
+  watch();
+};
+async function watch() {
+  $("compare").disabled = true;
+  for (;;) {
+    const p = await (await ask("GET", "progress")).json();
+    if (p.error) { $("progress").textContent = p.error; break; }
+    if (!p.total) { $("progress").textContent = ""; await load(); break; }
+    $("progress").textContent = `${p.now ?? "Starting"}: ${p.done} of ${p.total}`;
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  draw();
+}
+
+const LANGUAGE = { auto: "finds the language", en: "set to English", hi: "set to Hindi" };
+function drawResults({ clips, rows, when }) {
+  const groups = [...new Set(clips.map((c) => c.group))];
+  const table = el("table");
+  const head = el("tr");
+  for (const h of ["Model", "Words right", ...groups, "Letters right", "Time", "Writes in"]) head.append(el("th", h));
+  table.append(head);
+  const top = (pick) => Math.max(...rows.map((r) => pick(r.summary)));
+  for (const { name, language, summary: s } of rows) {
+    const tr = el("tr");
+    const cell = (value, best) => tr.append(el("td", `${value}%`, value === best ? "best" : ""));
+    tr.append(el("td", `${name}, ${LANGUAGE[language] ?? language}`));
+    cell(s.words, top((s) => s.words));
+    for (const g of groups) cell(s.groups[g], top((s) => s.groups[g]));
+    cell(s.letters, top((s) => s.letters));
+    tr.append(el("td", `${(s.ms / 1000).toFixed(2)} s`));
+    tr.append(el("td", Object.entries(s.scripts).sort((a, b) => b[1] - a[1]).map(([k, n]) => (n === clips.length ? k : `${k} ${n}`)).join(", ")));
+    table.append(tr);
+  }
+  const scroll = el("div", "", "scroll");
+  scroll.append(table);
+  const list = clips.map((c) => {
+    const box = el("div", "", "clip");
+    box.append(el("div", c.said));
+    const dl = el("dl");
+    for (const r of rows) dl.append(el("dt", `${r.name}, ${r.language}`), el("dd", r.answers[c.id].text || "(nothing)", r.answers[c.id].wrong ? "" : "best"));
+    box.append(dl);
+    return box;
+  });
+  $("results").replaceChildren(
+    scroll,
+    el("p", `Compared ${new Date(when).toLocaleString()}. Hindi words can be spelled in several ways, so read the sentences below too: green ones have every word right.`, "note"),
+    ...list,
+  );
+}
+
+async function load() {
+  state = await (await ask("GET", "state")).json();
+  if (state.results) drawResults(state.results);
+  else $("results").replaceChildren();
+  draw();
+}
+await load();
+at = Math.max(0, state.clips.findIndex((c) => !c.recorded));
+draw();
+if ((await (await ask("GET", "progress")).json()).total) watch();
+</script>
+</body>
+</html>

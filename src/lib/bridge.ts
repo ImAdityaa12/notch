@@ -8,7 +8,9 @@ import {
   type CleanProgress,
   type Clip,
   type Device,
+  type Dictation,
   type Download,
+  type HotkeyName,
   type Mail,
   type MailAccount,
   type MailState,
@@ -59,9 +61,29 @@ export const commands = {
     // Show the change at once; Rust publishes the saved result.
     const s = useIsland.getState();
     const cur = s.settings;
-    s.set({ settings: { ...cur, ...patch, modules: { ...cur.modules, ...patch.modules } } as Settings });
+    s.set({
+      settings: {
+        ...cur,
+        ...patch,
+        modules: { ...cur.modules, ...patch.modules },
+        dictation: { ...cur.dictation, ...patch.dictation },
+      } as Settings,
+    });
     call("set_settings", { patch });
   },
+  /** Wait for a new shortcut, or stop waiting (null). Meanwhile Notch lets go
+   *  of its own shortcuts, so the page sees every key. */
+  recordHotkey: (name: HotkeyName | null) => {
+    const s = useIsland.getState();
+    if (s.recordingHotkey === name) return;
+    s.set({ recordingHotkey: name });
+    call("hotkey_record", { on: name !== null });
+  },
+
+  /* Dictation (PLAN.md section 14). */
+  dictationCopy: () => call("dictation_copy"),
+  dictationRetry: () => call("dictation_retry"),
+  dictationDismiss: () => call("dictation_dismiss"),
 
   shelfAdd: (paths: string[]) => call("shelf_add", { paths }),
   shelfRemove: (path: string) => {
@@ -389,6 +411,19 @@ export function onPeak(fn: (peak: number) => void) {
   };
 }
 
+const voiceListeners = new Set<(level: number) => void>();
+
+/** A new reading, from Rust or the browser preview. */
+export const heard = (level: number) => voiceListeners.forEach((fn) => fn(level));
+
+/** Subscribe to the microphone's level, which comes only while listening. */
+export function onVoice(fn: (level: number) => void) {
+  voiceListeners.add(fn);
+  return () => {
+    voiceListeners.delete(fn);
+  };
+}
+
 /* ---------- State events (also kept in the Rust snapshot) ---------- */
 
 const BATTERY_LOW = [20, 10];
@@ -478,6 +513,9 @@ const handlers: Handlers = {
   },
   "apps://list": (p) => store().set({ apps: p as AppEntry[] }),
   "palette://hotkey-status": (p) => store().set({ hotkey: p as { key: string; ok: boolean } }),
+  "dictation://hotkey-status": (p) => store().set({ dictationHotkey: p as { key: string; ok: boolean } }),
+  "dictation://installed": (p) => store().set({ dictationInstalled: p as boolean }),
+  "dictation://state": (p) => store().set({ dictation: p as Dictation }),
   "stats://snapshot": (p) => store().set({ stats: p as Stats }),
   "glass://wallpaper": (p) => store().set({ wallpaper: p as Wallpaper }),
   "glass://frame": (p) => store().set({ screenFrame: p as ScreenFrame }),
@@ -499,9 +537,8 @@ const events: Record<string, (payload: never) => void> = {
 
   // The search shortcut: Rust has already given the island the keyboard.
   "palette://hotkey": () => {
-    // Pressed while settings records a new one: it is the current shortcut
-    // (Windows keeps it from the page), so keep it.
-    if (store().recordingHotkey) return store().set({ recordingHotkey: false });
+    // Pressed in the moment before Rust let go of it for recording.
+    if (store().recordingHotkey) return commands.recordHotkey(null);
     if (store().palette) commands.paletteClose(true, true);
     else commands.paletteOpen();
   },
@@ -570,6 +607,7 @@ async function attach() {
     ),
     ...Object.entries(events).map(([event, fn]) => listen(event, (e) => fn(e.payload as never))),
     listen<number>("audio://peak", (e) => peakListeners.forEach((fn) => fn(e.payload))),
+    listen<number>("dictation://level", (e) => heard(e.payload)),
   ]);
   // Anything sent before the listeners were attached.
   const snapshot = await invoke<Record<string, unknown>>("snapshot");

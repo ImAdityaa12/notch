@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { commands, inApp } from "../lib/bridge";
 import { cn } from "../lib/format";
 import { CleaningBubble, CleaningCompact } from "../modules/Cleanup";
+import { DictationCard, DictationPill, dictationSize } from "../modules/Dictation";
 import { DownloadBubble, DownloadCompact } from "../modules/Downloads";
 import { MediaBubble, MediaCompact, MediaWash } from "../modules/NowPlaying";
 import { Palette } from "../modules/Palette";
@@ -39,9 +40,13 @@ const TOP = 8;
 const GAP = 8;
 const BUBBLE = 36;
 const EXPANDED_W = 456;
+const CARD_W = 400;
 
 /** PLAN.md section 3. Expanded height follows its content. */
-const SIZE: Record<Exclude<ViewKind, "expanded" | "palette">, { w: number; h: number; r: number }> = {
+const SIZE: Record<
+  Exclude<ViewKind, "expanded" | "palette" | "dictation" | "dictation-card">,
+  { w: number; h: number; r: number }
+> = {
   idle: { w: 120, h: 32, r: 16 },
   media: { w: 160, h: 32, r: 16 },
   timer: { w: 200, h: 36, r: 18 },
@@ -56,6 +61,9 @@ const SIZE: Record<Exclude<ViewKind, "expanded" | "palette">, { w: number; h: nu
   launch: { w: 240, h: 36, r: 18 },
   alert: { w: 360, h: 72, r: 28 },
 };
+
+/** Views whose height follows their content. */
+const MEASURED = new Set<ViewKind>(["expanded", "palette", "dictation-card"]);
 
 /** Hover must last this long before the island opens, so passing the
  *  cursor across the top of the screen does not open it. */
@@ -113,6 +121,8 @@ export function Island() {
   // on the page and would report over each other.
   const [paletteH, setPaletteH] = useState(340);
   const onPaletteHeight = useCallback((h: number) => setPaletteH(Math.ceil(h)), []);
+  const [cardH, setCardH] = useState(132);
+  const onCardHeight = useCallback((h: number) => setCardH(Math.ceil(h)), []);
 
   const idleMedia = useIdleMedia();
   const size =
@@ -120,6 +130,10 @@ export function Island() {
       ? { w: EXPANDED_W, h: expandedH, r: 28 }
       : view.kind === "palette"
         ? { w: EXPANDED_W, h: paletteH, r: 24 }
+      : view.kind === "dictation"
+        ? dictationSize(state.dictation.phase)
+      : view.kind === "dictation-card"
+        ? { w: CARD_W, h: cardH, r: 28 }
       : view.kind === "idle"
         ? idleSize(
             !!idleMedia,
@@ -300,6 +314,8 @@ export function Island() {
                   dragged.current = false;
                   return;
                 }
+                // Dictation stays in view until it is done.
+                if (view.kind === "dictation" || view.kind === "dictation-card") return;
                 if (!state.open && !state.palette) useIsland.getState().set({ open: true });
               }}
               style={{ cursor: state.moving ? "grabbing" : undefined }}
@@ -323,14 +339,20 @@ export function Island() {
                       className="shrink-0"
                       style={{
                         width: size.w,
-                        height: view.kind === "expanded" || view.kind === "palette" ? "auto" : size.h,
+                        height: MEASURED.has(view.kind) ? "auto" : size.h,
                       }}
                     >
                       <Content
                         kind={view.kind}
                         tone={tone}
                         still={still}
-                        onHeight={view.kind === "palette" ? onPaletteHeight : onHeight}
+                        onHeight={
+                          view.kind === "palette"
+                            ? onPaletteHeight
+                            : view.kind === "dictation-card"
+                              ? onCardHeight
+                              : onHeight
+                        }
                       />
                     </div>
                   </motion.div>
@@ -394,6 +416,10 @@ function Content({
       return <Palette onHeight={onHeight} />;
     case "alert":
       return <AlertView />;
+    case "dictation":
+      return <DictationPill />;
+    case "dictation-card":
+      return <DictationCard onHeight={onHeight} />;
     case "volume":
       return <VolumeOsd />;
     case "brightness":

@@ -1,0 +1,23 @@
+[
+  { "id": "en-1", "group": "English", "text": "Can you send me the report before lunch tomorrow?" },
+  { "id": "en-2", "group": "English", "text": "I looked at the design again and I think the second version is much better than the first one." },
+  { "id": "en-3", "group": "English", "text": "Let's move the call to Thursday evening, because I will be travelling on Wednesday." },
+  { "id": "en-4", "group": "English", "text": "Thanks for your help today. I will get back to you once I have talked to the team." },
+  { "id": "en-5", "group": "English", "text": "Please book a table for six people at half past eight." },
+  { "id": "hi-1", "group": "Hinglish", "text": "Kal subah meeting hai, please time pe aa jana." },
+  { "id": "hi-2", "group": "Hinglish", "text": "Mujhe lagta hai ki ye design theek nahi hai, thoda simple karna padega." },
+  { "id": "hi-3", "group": "Hinglish", "text": "Bhai main abhi office se nikal raha hoon, ghar pahunch ke call karta hoon." },
+  { "id": "hi-4", "group": "Hinglish", "text": "Client ko mail bhej diya hai, ab unke reply ka wait kar rahe hain." },
+  { "id": "hi-5", "group": "Hinglish", "text": "Yaar ye app bahut slow chal raha hai, ek baar restart karke dekho." },
+  { "id": "hi-6", "group": "Hinglish", "text": "Aaj ka kaam khatam ho gaya, baaki hum log Monday ko dekhenge." },
+  { "id": "hi-7", "group": "Hinglish", "text": "Tumne khana khaya ya nahi? Main kuch order kar deta hoon." },
+  { "id": "na-1", "group": "Names", "text": "Rohan and Priya are meeting Mister Chatterjee in Bengaluru on Friday." },
+  { "id": "na-2", "group": "Names", "text": "Send the invoice to Ananya Krishnan at Infosys." },
+  { "id": "na-3", "group": "Names", "text": "We can pay with PhonePe or Paytm, and order the food from Swiggy." },
+  { "id": "na-4", "group": "Names", "text": "Sneha ne bola ki flight Hyderabad se Guwahati jaayegi." },
+  { "id": "te-1", "group": "Technical", "text": "Push the branch to GitHub and open a pull request against main." },
+  { "id": "te-2", "group": "Technical", "text": "The React component renders twice because the useEffect hook has no dependency array." },
+  { "id": "te-3", "group": "Technical", "text": "Run the database migration on Postgres and then restart the Docker container." },
+  { "id": "te-4", "group": "Technical", "text": "API ka response JSON mein aata hai, usko parse karke state mein daal do." },
+  { "id": "te-5", "group": "Technical", "text": "Ask Claude to write a TypeScript function that calls the Tauri backend in Rust." }
+]

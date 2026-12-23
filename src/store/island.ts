@@ -184,6 +184,18 @@ export type MailAccount = { email: string; name: string; color: MailColor; annou
 /** Local "HH:MM"; may run past midnight. */
 export type QuietHours = { on: boolean; from: string; to: string };
 
+/** What dictation shows (PLAN.md section 14e). The words are here only while
+ *  they wait to be copied ("kept"). */
+export type Dictation = {
+  phase: "off" | "starting" | "listening" | "working" | "done" | "silent" | "kept" | "failed";
+  text: string | null;
+  reason: string | null;
+  /** The microphone nothing was heard from. */
+  device: string | null;
+  /** Failed, with the recording still there to try again. */
+  retry: boolean;
+};
+
 /** An app from the Start menu's All apps list. */
 export type AppEntry = { id: string; name: string };
 
@@ -198,6 +210,8 @@ export type Modules = {
   privacy: boolean;
   storage: boolean;
   mail: boolean;
+  /** Off until the user turns it on: it uses the microphone. */
+  dictation: boolean;
 };
 
 export type Theme = "classic" | "glass";
@@ -231,6 +245,8 @@ export type Settings = {
   cleanup: { choices: Record<string, Choice>; weekly: boolean; lastAuto?: number | null };
   /** Gmail accounts and the user's own Google client ID. */
   mail: { clientId: string; accounts: MailAccount[]; quiet: QuietHours };
+  /** `hotkey` is held while talking; empty is off. */
+  dictation: { hotkey: string };
 };
 
 export const defaultSettings: Settings = {
@@ -251,13 +267,18 @@ export const defaultSettings: Settings = {
     privacy: true,
     storage: true,
     mail: true,
+    dictation: false,
   },
   pinnedApps: null,
   paletteHotkey: "Ctrl+K",
   position: null,
   cleanup: { choices: {}, weekly: false },
   mail: { clientId: "", accounts: [], quiet: { on: false, from: "22:00", to: "07:00" } },
+  dictation: { hotkey: "Ctrl+Shift+Space" },
 };
+
+/** The shortcuts Settings can change. */
+export type HotkeyName = "palette" | "dictation";
 
 /** Short-lived views that replace the island's content for a moment. */
 export type TransientKind =
@@ -330,6 +351,11 @@ type State = {
   settings: Settings;
   /** The search shortcut, and whether Windows let Notch have it. */
   hotkey: { key: string; ok: boolean } | null;
+  /** The same for hold to talk. */
+  dictationHotkey: { key: string; ok: boolean } | null;
+  dictation: Dictation;
+  /** The speech engine and its model are on this PC. */
+  dictationInstalled: boolean;
   /** The last storage scan. */
   storage: Storage | null;
   /** Null until Rust reports, or with no account. */
@@ -348,8 +374,8 @@ type State = {
   /** App search is up. It has the keyboard while it is. */
   palette: boolean;
   launch: Launch | null;
-  /** Settings is waiting for a new search shortcut. */
-  recordingHotkey: boolean;
+  /** Settings is waiting for a new shortcut, this one. */
+  recordingHotkey: HotkeyName | null;
   /** Files are being dragged over the island. */
   dragOver: boolean;
   /** A file dialog opened from the island is up, or a text field in it is
@@ -405,6 +431,9 @@ export const useIsland = create<State & Actions>()((set, get) => ({
   screenFrame: null,
   settings: defaultSettings,
   hotkey: null,
+  dictationHotkey: null,
+  dictation: { phase: "off", text: null, reason: null, device: null, retry: false },
+  dictationInstalled: true,
   storage: null,
   mail: null,
   cleaning: null,
@@ -416,7 +445,7 @@ export const useIsland = create<State & Actions>()((set, get) => ({
   panel: "tabs",
   palette: false,
   launch: null,
-  recordingHotkey: false,
+  recordingHotkey: null,
   dragOver: false,
   picking: false,
   moving: false,
@@ -473,7 +502,15 @@ export const useIsland = create<State & Actions>()((set, get) => ({
 
 export type Persistent = "cleaning" | "media" | "download" | "timer";
 
-export type ViewKind = "idle" | "expanded" | "palette" | "alert" | TransientKind | Persistent;
+export type ViewKind =
+  | "idle"
+  | "expanded"
+  | "palette"
+  | "alert"
+  | "dictation"
+  | "dictation-card"
+  | TransientKind
+  | Persistent;
 
 export type View = { kind: ViewKind; bubble: Persistent | null };
 
@@ -490,12 +527,16 @@ export function persistent(s: State): Persistent[] {
 }
 
 /** Highest priority wins: app search (the user asked for it and is typing),
- *  alerts, the open panel, transient OSDs, persistent
- *  activities, idle. Alerts come first so hovering one does not cover it;
+ *  dictation (nothing may cover that the microphone is on), alerts, the open
+ *  panel, transient OSDs, persistent activities, idle. Alerts come first so hovering one does not cover it;
  *  clicking it dismisses it and reveals the panel. Two persistent activities
  *  share the island (split). */
 export function pickView(s: State): View {
   if (s.palette) return { kind: "palette", bubble: null };
+  const { phase } = s.dictation;
+  if (phase !== "off") {
+    return { kind: phase === "kept" || phase === "failed" ? "dictation-card" : "dictation", bubble: null };
+  }
   if (s.alert) return { kind: "alert", bubble: null };
   if (s.open) return { kind: "expanded", bubble: null };
   if (s.transient) return { kind: s.transient.kind, bubble: null };

@@ -1,5 +1,6 @@
 mod apps;
 mod bus;
+mod dictation;
 mod glass;
 mod hotkey;
 mod island;
@@ -42,6 +43,10 @@ pub fn run() {
             island::island_keyboard,
             island::island_memory,
             settings::set_settings,
+            hotkey::hotkey_record,
+            dictation::dictation_copy,
+            dictation::dictation_retry,
+            dictation::dictation_dismiss,
             shelf::shelf_add,
             shelf::shelf_remove,
             shelf::shelf_clear,
@@ -86,6 +91,7 @@ pub fn run() {
             shelf::setup(app.handle());
             apps::setup(app.handle());
             setup_tray(app)?;
+            dictation::setup(app.handle());
             hotkey::setup(app.handle());
             sources::start(app.handle());
             glass::start(app.handle());

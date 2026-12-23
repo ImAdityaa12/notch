@@ -21,6 +21,7 @@ See [PLAN.md](PLAN.md) for the design direction, states, animations, features an
 - **Bluetooth audio:** an alert when headphones or speakers connect or disconnect, with battery level when Windows reports it.
 - **Notifications:** new Windows notifications appear as an alert. Windows may require the packaged (MSIX) build for this; if it refuses access, settings says so.
 - **App search:** press Ctrl+K anywhere and the island turns into a search box over every app in the Start menu. Type a few letters or the initials ("vsc"), then Enter: an app that is already open comes to the front, any other starts. Ctrl+Enter starts a new window. Recent and open apps are listed first, and a pane on the right shows the chosen app. Change or turn off the shortcut in settings; it is let go while the island is hidden, so fullscreen apps keep their keys.
+- **Dictation** (early version, off until you turn it on in settings): hold Ctrl+Shift+Space in any app, wait for the wave, talk and let go. The text is pasted at the cursor. Esc cancels. Speech is turned into text on this PC and nothing is sent anywhere. It understands English and Hinglish, written in Latin letters. The speech engine is not part of the installer yet, so it works only on a PC where it has been put in place.
 - **Storage cleanup:** the System tab shows "Clean up 23.4 GB". Open it for every cache on this PC with its size: npm, Yarn, pnpm, uv, pip, Cargo, Gradle, Docker build cache and unused images, Temp, shader caches, Chrome, Edge, Brave and Firefox caches, VS Code, Cursor and Windsurf caches. Only what is installed shows up. Project build folders (`node_modules`, `.next`, `target`, `venv` and others, found next to their `package.json`, `Cargo.toml` or similar) are listed per repository with how long since it changed. Flip a switch per item, or press Free all; an undo pill counts down 5 seconds before anything is deleted, then a progress bar shows what is being cleared. Each cache can be set to Auto, Ask or Never, and "Clean caches weekly" in settings cleans the Auto ones in the background. Windows Update downloads and Windows Temp sit behind one "Clean system files" admin prompt; Docker's disk can be compacted from its own button. Below 10% free space an alert offers to clean. Folders that grow fast and no rule names are reported, never deleted. Every deletion is logged to `cleanup.log` in Notch's data folder, and browser profiles, editor settings, Docker volumes, personal folders, Prefetch and the page file are never touched, whatever the catalog says.
 - **Split:** two activities at once (music and a timer, say) share the island, the second in a small bubble.
 - **Settings:** gear icon in the open island, or Settings in the tray menu. Hover or click to open, idle animation, start with Windows, and which modules show.
@@ -46,6 +47,10 @@ While you sign in, Google warns that it has not verified the app. That is expect
 
 Sign-ins and the client secret are kept in Windows Credential Manager. Mail stays in memory and is never written to disk or to a log. Removing an account deletes its sign-in and ends Notch's access at Google.
 
+## Voice test
+
+`tools\voice-test\start.cmd` opens a page that records 21 sentences and compares the speech models on this PC with your voice: accuracy, speed and script. It needs Node.js and the speech engine. Recordings stay in `%LOCALAPPDATA%\dev.imadityaa12.notch\dictation\voice-test`, and a button there deletes them. To compare again without the page: `node tools/voice-test/server.mjs --compare`.
+
 ## Run it
 
 Requirements: Windows 10 or 11 with the WebView2 runtime (built in on Windows 11), Node.js 20+, pnpm, and Rust. Either Rust toolchain works: MSVC (with the Visual Studio C++ build tools) or GNU (with MinGW-w64 on PATH).
@@ -58,7 +63,7 @@ pnpm app:build    # build an installer
 
 ### Preview the design in a browser
 
-`pnpm dev`, then open `http://localhost:1420/?view=media` with sample data. The views are listed in `src/lib/demo.ts`: `idle`, `idle-recording`, `media`, `expanded`, `palette`, `launch`, `system`, `palette-timer`, `timer`, `split`, `shelf`, `shelf-empty`, `clipboard`, `settings`, `download`, `volume`, `brightness`, `charging`, `caps`, `privacy`, `alert`, `notification`, `download-done`, `device`, `cleanup`, `cleanup-pending`, `cleanup-cleaning`, `cleaning`, `storage-low`, `storage-freed`, `mail`, `mail-trouble`, `mail-empty`, `mail-setup`, `mail-connect`, `mail-built-in`, `mail-add`, `mail-accounts`, `mail-new` and `mail-several`.
+`pnpm dev`, then open `http://localhost:1420/?view=media` with sample data. The views are listed in `src/lib/demo.ts`: `idle`, `idle-recording`, `media`, `expanded`, `palette`, `launch`, `system`, `palette-timer`, `timer`, `split`, `shelf`, `shelf-empty`, `clipboard`, `settings`, `download`, `volume`, `brightness`, `charging`, `caps`, `privacy`, `alert`, `notification`, `download-done`, `device`, `cleanup`, `cleanup-pending`, `cleanup-cleaning`, `cleaning`, `storage-low`, `storage-freed`, `mail`, `mail-trouble`, `mail-empty`, `mail-setup`, `mail-connect`, `mail-built-in`, `mail-add`, `mail-accounts`, `mail-new`, `mail-several`, and `dictation` with `-working`, `-done`, `-silent`, `-kept`, `-failed` and `-settings`.
 
 ## Structure
 
@@ -67,7 +72,8 @@ src-tauri/src/
   island.rs                window placement, click-through, hover, pause and fullscreen hiding
   bus.rs                   events to the UI, with a snapshot for late listeners
   settings.rs              settings file and the Windows Run key for autostart
-  hotkey.rs                the global app search shortcut (RegisterHotKey)
+  hotkey.rs                the global shortcuts: app search and dictation (RegisterHotKey)
+  dictation/               hold to talk: keys, microphone, speech engine, pasting
   shelf.rs                 file shelf: drops, saved list, native drag out
   sources/media.rs         Windows media sessions (SMTC)
   sources/audio.rs         volume, mute, output peak level
@@ -82,9 +88,10 @@ src-tauri/src/
 cleanup-rules.json         the cleanup rule catalog (in src-tauri/)
 src/
   island/             the island shell, morph, idle loop, tabs, motion settings
-  modules/            Now playing, Mail, Timer, Shelf, Clipboard, Downloads, System, Settings, short-lived views
+  modules/            Now playing, Mail, Timer, Shelf, Clipboard, Downloads, System, Dictation, Settings, short-lived views
   store/island.ts     state and the priority rules for what the island shows
   styles/tokens.css   colors, type and radii
+tools/voice-test/     voice test page, and the converter for speech models
 ```
 
 ## Credits
@@ -93,4 +100,5 @@ src/
 - App search after the command palettes by [aloksivastava1025](https://21st.dev/@aloksivastava1025/components/pixel-perfect-command-palette) (structure and keyboard), [emiralbayrak038](https://21st.dev/@emiralbayrak038/components/command-palette) (motion and matching) and [vovalopuh13](https://21st.dev/@vovalopuh13/components/command-palette) (the preview pane).
 - Cleanup progress after the [Progressive Flux Loader](https://21st.dev/@ruixen.ui/components/progressive-flux-loader) by Ruixen UI, and the undo countdown after the [Undo Pill](https://21st.dev/@arihantcodes_1f7b8c4d/components/undo-pill) by arihantcodes (Spectrum UI).
 - Mail list after the [Email Application](https://21st.dev/@clevision/components/shadcn-studio-email-application-01) by ShadcnStudio.
+- Speech to text by [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (MIT) with [Whisper-Hindi2Hinglish-Apex](https://huggingface.co/Oriserve/Whisper-Hindi2Hinglish-Apex) by Oriserve (Apache 2.0).
 - Design rules from [unslop](https://github.com/heydamir/unslop) by Damir Sokolovsky.

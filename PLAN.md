@@ -301,7 +301,7 @@ notch/
 | M5 | Fullscreen hide, settings, tray, autostart, notifications | Done. Settings view and JSON file, tray Settings / Pause / Quit, autostart through the HKCU Run key, notifications through `UserNotificationListener` (access was granted unpackaged on the dev machine; other Windows builds may need MSIX). Also mic and camera in use, Bluetooth audio connect and battery |
 | M6 | Polish and release | Not started |
 | M7 | Storage cleanup | Built (section 13). Catalog of 21 rules, project scan grouped by git repository, growth watch, never list and log in code, undo pill before every clean, flux progress bar, one admin prompt for system files, Docker disk compaction. Dry run tested on the dev PC (Node, Python, Rust, Docker installed, Docker not running). Not yet tested: a PC without Docker, Node and Python, a real system-files clean through the admin prompt, and compaction |
-| M8 | Dictation | Planned (section 14). Nothing built yet |
+| M8 | Dictation | D1 and D2 built and tried in the running app, voice test (D0) ready for the user's recordings (section 14k). The model on trial works on the dev PC only: how to ship the engine is not decided. Cleanup, dictionary and full settings (D3 to D5) not started |
 | M9 to M11 | Personal touches, meeting notes, capture and recap | Planned (sections 15 and 16). Nothing built yet |
 | M12 | Mail | G1 and G2 built, two real accounts connected (section 17g). Checked so far: unit tests for token and account storage, reading changes, a stale position, no repeated alerts, one account failing and quiet hours; Google's real servers refuse a made-up client as expected; the views with sample data in a browser; and in the running app (release build) the setup form and its keyboard, the client secret going only to Credential Manager, the sign-in page opening and Cancel, an account without a sign-in, editing and removing it, and "timer 25". Not yet: new mail alerts from Gmail and opening a mail in the right account. G3 to G7 not started |
 
@@ -450,7 +450,7 @@ Scanning, measuring and cleaning all happen on the device. Folder paths and size
 
 Hold a shortcut in any app, talk, let go, and clean text appears at the cursor. Notch remembers the words you teach it.
 
-**Status: planned, not built.** Provider facts and prices below were read from the providers' docs in December 2026; check them again before building.
+**Status: hold to talk (D1) and speech to pasted text (D2) are built; the rest is planned.** Section 14k says what was checked and what is open. Off by default. Provider facts and prices below were read from the providers' docs in December 2026; check them again before building.
 
 ### 14a. Scope
 
@@ -474,7 +474,7 @@ Not in v1: words appearing live while you talk, and syncing the dictionary betwe
 
 1. **Press.** Remember the window in front and start the microphone. The island shows "listening" only once audio is really arriving, so the first word is not lost.
 2. **Release.** Stop the microphone. A tap under 300 ms or a silent recording is dropped without being sent, because speech models invent words for silence.
-3. **Transcribe.** Send the audio with the dictionary words as hints.
+3. **Transcribe.** Send the audio with the dictionary words as hints. The engine on this PC gets it in pieces of at most 15 seconds, cut at the quietest moment (14c).
 4. **Clean up.** A small text model removes fillers, adds punctuation and applies self-corrections ("at 4, no wait, 5" becomes "at 5").
 5. **Replace.** Apply the exact "sounds like" entries in code.
 6. **Paste,** but only if the same window is still in front.
@@ -497,11 +497,11 @@ Dictation must be usable without paying. The code talks to a small `Provider` in
 
 **Paid, for comparison** (100 dictations a day, 12 seconds each, 30 days): Groq `whisper-large-v3` with `openai/gpt-oss-20b` cleanup about $1.50 a month; OpenAI `gpt-transcribe` about $2.70 for speech alone.
 
-**Proposed default: on this PC**, with Deepgram as the free online choice for PCs that are too slow.
+**Default: on this PC,** with the Hinglish model below (on trial until the user's own clips confirm it), and Deepgram as the free online choice for PCs that are too slow.
 
 **Measured on the dev laptop** (Ryzen 5 6600H, RTX 3050 with 4 GB, plugged in, December 2026): whisper.cpp v1.9.2 with CUDA, large-v3-turbo `q5_0`, a 12.9-second clip of a clear synthetic English voice.
 
-| | Result |
+| Turbo, plugged in | Result |
 |---|---|
 | Release to text, engine running | 0.45 to 0.5 s (0.73 s the first time) |
 | Starting the engine and loading the model | 1.7 s |
@@ -509,9 +509,26 @@ Dictation must be usable without paying. The code talks to a small `Provider` in
 | Graphics memory in use overall | 1.9 of 4 GB, with the usual apps open |
 | Processor only, no graphics card | 15 s, too slow to use |
 
-Speed and memory are fine. Still open: accuracy on a real voice and Hinglish, speed on battery, and the Vulkan build (the CUDA build unpacks to 1.2 GB, too big to ship). Starting the engine when the shortcut is pressed hides most of the 1.7 s. A game that fills the graphics memory could make Whisper fail or slow down; then offer the online option.
+Speed and memory are fine. Still open: speed on battery, and the Vulkan build (the CUDA build unpacks to 1.2 GB, too big to ship). Starting the engine when the shortcut is pressed hides most of the 1.7 s. A game that fills the graphics memory could make Whisper fail or slow down; then offer the online option.
 
-**Hinglish.** `Oriserve/Whisper-Hindi2Hinglish-Apex` (Apache 2.0) is a version of large-v3-turbo trained to write Hindi speech in Latin letters. Its authors report a 30% word error rate on the FLEURS test against 51% for Whisper large-v3; not checked independently. It must be converted to the whisper.cpp format first. NVIDIA's Parakeet v3 is ruled out because it does not support Hindi.
+**Hinglish.** `Oriserve/Whisper-Hindi2Hinglish-Apex` (Apache 2.0) is a version of large-v3-turbo trained to write Hindi speech in Latin letters. `tools/voice-test/convert-model.py` turns it into the whisper.cpp format; compressed the same way it is as large and as fast as turbo. NVIDIA's Parakeet v3 is ruled out because it does not support Hindi.
+
+**Compared** on the 21 sentences of the voice test, read by Windows' two Indian English voices. A computer voice is clearer than a person and says Hindi words oddly, so only the user's own clips can settle this:
+
+| Words right | English | Hinglish | Names | Technical | Time | Writes in |
+|---|---|---|---|---|---|---|
+| **Hinglish model, told "en"** (used now) | 99% | 84% | 90% | 86% | 0.30 s | Latin |
+| Turbo, told "en" | 99% | 10% | 78% | 82% | 0.29 s | Latin, but it translates the Hindi |
+| Turbo, finds the language | 99% | 8% | 78% | 82% | 0.53 s | Latin and Devanagari |
+| Turbo, told "hi" | 28% | 3% | 0% | 25% | 0.38 s | Mostly Devanagari |
+
+On six hard phone recordings of real Hinglish, turbo failed in every setting; the Hinglish model got three nearly right.
+
+What the Hinglish model needs, learned by measuring:
+- **Language "en",** also for Hinglish. With "hi" it writes nonsense.
+- **No timestamps.** With them it splits words ("Sw iggy"), adds "nan", and falls apart after 30 seconds.
+- **Short pieces.** On a two-minute recording 82% of the words were right in pieces of 29 seconds, with whole sentences missing, and 86% in pieces of 15, for about a second more.
+- It writes technical words and names in lower case more often than turbo does ("typescript", "bengaluru"), and turned "Claude" into "clothe". Those are for the dictionary (D4).
 
 **Free cleanup options**
 
@@ -525,8 +542,8 @@ Speed and memory are fine. Still open: accuracy on a real voice and Hinglish, sp
 
 [Handy](https://github.com/cjpais/Handy) (MIT) is an open source offline dictation app also built with Tauri v2. Read it before D1 for its microphone, Vulkan and paste handling.
 
-**Settle in D0, before building the rest:**
-- **Accuracy on the user's own voice.** Record about 20 real clips (English, Hinglish, names, technical words) and run them through Whisper turbo, the Hinglish model and Deepgram. Add the paid ones only if none is good enough.
+**Settle in D0:**
+- **Accuracy on the user's own voice.** `tools/voice-test/start.cmd` opens a page that records 21 sentences (English, Hinglish, names, technical words), runs them through the models on this PC and shows them side by side. The recordings stay in the app's data folder, outside the repo. Deepgram and the paid ones are added only if none is good enough, and only with the user's approval, since the clips would leave the PC.
 - **Speed on the dev laptop.** RTX 3050 with CUDA and processor alone are done (above). Left: Vulkan on the RTX 3050 and the built-in Radeon, and running on battery.
 - **Script.** Hinglish must come out in Latin letters ("kal milte hain"), not Devanagari, unless the user picks otherwise.
 - **Cleanup.** Compare Qwen3 1.7B with the rules on the same clips.
@@ -577,28 +594,29 @@ Listening is a new view kind that outranks everything except app search, so a no
 
 ### 14f. How it is built
 
-No new Rust dependencies are planned; everything comes from the `windows` crate already in use, which keeps the executable small. The offline engine is a separate download (14c).
+No new Rust dependencies were needed; everything comes from the `windows` crate already in use, which keeps the executable small. The offline engine is a separate download (14c).
 
 | Part | Where | Approach |
 |---|---|---|
-| Shortcut | `hotkey.rs` | Make it hold several shortcuts, not one. `RegisterHotKey` reports only the press, so release is found by checking `GetAsyncKeyState` every 15 ms, only while held. No keyboard hook. |
-| Microphone | `dictation/mic.rs` | WASAPI capture, converted to 16 kHz mono. Kept in memory as WAV, about 1.9 MB a minute. |
-| Network | `dictation/provider.rs` | `Windows.Web.Http`, which has multipart upload and follows the system proxy |
-| Offline engine | `dictation/local.rs` | Downloads, checks, starts and stops the whisper.cpp helper; talks to it over a private pipe |
+| Shortcut | `hotkey.rs`, `dictation/hold.rs` | `hotkey.rs` holds several shortcuts. `RegisterHotKey` reports only the press, so release is found with `GetAsyncKeyState` every 10 ms, only while held. |
+| Keys while held | `dictation/hold.rs` | A keyboard hook, **only while the shortcut is held**. The plan was to have none, but without it Space types into the app when Ctrl is let go first, and Esc opens Task Manager, because Windows owns Ctrl+Shift+Esc. The hook swallows the shortcut's own key and Esc and looks at nothing else. |
+| Microphone | `dictation/mic.rs` | WASAPI capture. Windows converts to 16 kHz mono. Kept in memory. |
+| Online speech | `dictation/provider.rs` | The `Provider` interface and the tidying of answers are there. An online one would use `Windows.Web.Http`, which has multipart upload and follows the system proxy |
+| Offline engine | `dictation/local.rs` | Starts and stops whisper.cpp's own server. It speaks HTTP and not over a private pipe as planned, because that works with the official program unchanged. It listens on 127.0.0.1 only, on a port Windows picks, behind a random address; before any sound is sent, Windows is asked whether the port still belongs to that process. It writes nothing to disk. A job object ends it with Notch, however Notch ends. Closed after 3 idle minutes, when the island hides for a fullscreen app, and when dictation is turned off. Downloading it is not built (see "How the offline engine ships"). |
 | Cleanup | `dictation/clean.rs` | Prompt and checks (section 14g) |
 | Dictionary | `dictation/dictionary.rs` | Storage, hint selection, replacements, correction detection |
 | Paste | `dictation/paste.rs` | Through the clipboard thread in `sources/clipboard.rs`, then Ctrl+V with `SendInput` |
 | Key | `dictation/key.rs` | Windows Credential Manager. Never in `settings.json`, never sent to the UI, which only learns whether a key is set. |
 | UI | `modules/Dictation.tsx`, `store/island.ts`, `Island.tsx`, `demo.ts` | New views, tab and sample data |
 
-**Default shortcut: Ctrl+Shift+Space.** It can be changed. It clashes with parameter hints in VS Code. Ctrl+Win, with no other key, would need a system-wide keyboard hook, so it is left out of v1.
+**Default shortcut: Ctrl+Shift+Space.** It can be changed. It clashes with parameter hints in VS Code. Ctrl+Win, with no other key, would need a keyboard hook that runs all the time, so it is left out of v1.
 
 ### 14g. Rules that keep it safe
 
 **Pasting**
 - Wait until Ctrl, Shift, Alt and Win are all up, or the app receives Ctrl+Shift+V instead.
 - If the window in front has changed, do not paste. Show the Copy button.
-- If the app runs as administrator, do not try. Windows drops the keys without an error, so check first and show the Copy button.
+- If the app runs as administrator, do not try. Windows drops the keys without an error, so check first. Windows also hides that app's keys from Notch, so it would not see the shortcut let go: say "runs as administrator" at the press and do not listen at all. If the app is found out only at the paste, show the Copy button.
 - Never end with a new line, and in terminals join everything into one line. A pasted new line could run a command.
 - Put the previous clipboard back only if nothing else has changed it since. Text, images, files and rich text are restored; an app's private formats may be lost.
 - Mark the dictated text so Windows clipboard history and Notch's own list both skip it.
@@ -630,7 +648,13 @@ No new Rust dependencies are planned; everything comes from the `windows` crate 
 | D6 | v1 release | Targets below measured; README updated |
 | D7 | Learning in other apps (v1.1) | Works in Notepad, Chrome and Word; password fields never read; a frozen app does not freeze Notch |
 
-**Targets, to be measured and not yet proven:** listening within 150 ms of the press; text pasted within 1.5 s of release for a 10-second dictation once the engine is running; no added CPU while not dictating.
+**Targets**
+
+| Target | Measured in the running app, December 2026 |
+|---|---|
+| Listening within 150 ms of the press | **Missed: 450 to 640 ms** with the laptop's own microphone, 20 to 60 ms with a virtual one. Windows takes about 440 ms to set the microphone up when nothing used it in the last seconds. The wave appears only once sound arrives, so waiting for it loses nothing. Preparing the stream ahead, without opening the microphone, brought it to about 230 ms in a trial; it has to cope with devices coming and going, so it is left for D5. |
+| Pasted within 1.5 s of release | About 1 s for a short dictation with the engine running; 4.5 s for one of 108 seconds |
+| No added CPU while not dictating | Nothing runs then: no thread, no hook, no engine. Not measured separately |
 
 ### 14j. Open decisions
 
@@ -638,6 +662,29 @@ No new Rust dependencies are planned; everything comes from the `windows` crate 
 2. **Languages:** English and Hinglish in Latin letters are assumed.
 3. **Shortcut:** Ctrl+Shift+Space is assumed.
 4. **Fullscreen:** the island hides and frees its shortcuts there, so dictation is off in games and fullscreen video. Assumed fine for v1.
+5. **Shipping the engine:** the CUDA build is fine on the dev PC, but 1.2 GB and NVIDIA only. A Vulkan build is small and also runs on AMD, but needs the Vulkan SDK to build and a public place to host it and the converted model. The user decides.
+
+### 14k. What is built and checked
+
+Checked in the running app (debug build with settings of its own), with a recorded voice played into a virtual microphone:
+
+| Point | Result |
+|---|---|
+| **Apps** | Pasted in Notepad, Chrome (text box and rich text), VS Code's editor, Word, Windows Terminal, the classic console and Git Bash. **Not tried: Discord** |
+| **Keys** | Waits while Shift stays down; letting go in any order leaks no spaces; Esc cancels and does not reach the app; a tap does nothing |
+| **Another window in front** | Not pasted; the text is offered with Copy, which works and keeps the focus |
+| **Administrator** | Says so at the press, with Task Manager in front. The press was simulated, because Windows blocks simulated keys there: try it once with a real keyboard |
+| **New lines** | Nothing ran by itself in the three terminals |
+| **Clipboard** | Text, HTML, rich text, an image, files and an empty clipboard came back; something copied in the meantime stays; a dictation does not enter Notch's own list. An app that blocks the clipboard gives the Copy card. Windows' own history (Win+V) was not looked at |
+| **Microphone** | Closed after every dictation, seen in Windows' list of audio sessions |
+| **Engine** | Never more than one; closed after 3 minutes, when turned off and when Notch was killed. If it dies while working it is started again once; after that the card offers Retry, which works |
+| **Settings** | Turning on and off, another shortcut, and one that is already taken (says so) |
+
+Known limits:
+- Two dictations in a row get no space between them.
+- VS Code's built-in terminal looks like VS Code, so it is not treated as a terminal. Dictations are one line anyway, until cleanup adds paragraphs.
+- Only the shortcut and the on/off switch are in settings. The microphone, model and language are in `settings.json` under `dictation`, for D5.
+- The engine and models are looked for in `%LOCALAPPDATA%\dev.imadityaa12.notch\dictation`. On another PC the card says "The speech engine is not on this PC".
 
 ---
 

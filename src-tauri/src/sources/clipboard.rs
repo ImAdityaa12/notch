@@ -5,12 +5,15 @@
 //! private (the formats Windows' own clipboard history respects) is skipped.
 //! Copying an item again happens on the same thread, because the clipboard
 //! must be opened by a window to be written.
+//!
+//! Dictation pastes through the same window (`lend`): it puts the text there
+//! for a moment and brings back what was there before.
 
 use std::{
     collections::VecDeque,
     sync::{
         atomic::{AtomicIsize, AtomicU32, Ordering},
-        Mutex, OnceLock,
+        mpsc, Mutex, OnceLock,
     },
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -25,18 +28,19 @@ use windows::{
         Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, WPARAM},
         System::{
             DataExchange::{
-                AddClipboardFormatListener, CloseClipboard, EmptyClipboard, GetClipboardData,
-                GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
+                AddClipboardFormatListener, CloseClipboard, EmptyClipboard, EnumClipboardFormats,
+                GetClipboardData, GetClipboardOwner, GetClipboardSequenceNumber, IsClipboardFormatAvailable,
+                OpenClipboard,
                 RegisterClipboardFormatW, SetClipboardData,
             },
             LibraryLoader::GetModuleHandleW,
             Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE},
-            Ole::{CF_DIB, CF_UNICODETEXT},
+            Ole::{CF_DIB, CF_DIBV5, CF_HDROP, CF_UNICODETEXT},
         },
         UI::WindowsAndMessaging::{
-            CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, PostMessageW,
-            RegisterClassW, HWND_MESSAGE, MSG, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP,
-            WM_CLIPBOARDUPDATE, WNDCLASSW,
+            CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, KillTimer, PostMessageW,
+            RegisterClassW, SetTimer, HWND_MESSAGE, MSG, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP,
+            WM_CLIPBOARDUPDATE, WM_TIMER, WNDCLASSW,
         },
     },
 };
@@ -50,6 +54,11 @@ const MAX_DIB: usize = 48 * 1024 * 1024;
 const PREVIEW_CHARS: usize = 400;
 
 const WM_COPY_ITEM: u32 = WM_APP + 1;
+const WM_LEND: u32 = WM_APP + 2;
+const WM_GIVE_BACK: u32 = WM_APP + 3;
+const WM_COPY_TEXT: u32 = WM_APP + 4;
+/// Fires when an app has had time to take the pasted text.
+const GIVE_BACK_TIMER: usize = 1;
 
 enum Data {
     Text(String),
@@ -165,6 +174,26 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_COPY_ITEM => {
             copy_back(hwnd, wp.0 as u64);
+            LRESULT(0)
+        }
+        WM_LEND => {
+            lend_now(hwnd);
+            LRESULT(0)
+        }
+        WM_GIVE_BACK if wp.0 > 0 => {
+            unsafe { SetTimer(Some(hwnd), GIVE_BACK_TIMER, wp.0 as u32, None) };
+            LRESULT(0)
+        }
+        WM_GIVE_BACK => {
+            give_back_now(hwnd);
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == GIVE_BACK_TIMER => {
+            give_back_now(hwnd);
+            LRESULT(0)
+        }
+        WM_COPY_TEXT => {
+            copy_text_now(hwnd);
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
@@ -341,11 +370,7 @@ fn copy_back(hwnd: HWND, id: u64) {
         let mut clip = h.items.remove(i).unwrap();
         clip.at_ms = now_ms();
         let payload = match &clip.data {
-            Data::Text(t) => {
-                let mut b: Vec<u8> = t.encode_utf16().chain(Some(0)).flat_map(|c| c.to_le_bytes()).collect();
-                b.shrink_to_fit();
-                (CF_UNICODETEXT.0 as u32, b)
-            }
+            Data::Text(t) => (CF_UNICODETEXT.0 as u32, wide(t)),
             Data::Image { dib, .. } => (CF_DIB.0 as u32, dib.clone()),
         };
         h.items.push_front(clip);
@@ -356,20 +381,212 @@ fn copy_back(hwnd: HWND, id: u64) {
     }
     unsafe {
         let _ = EmptyClipboard();
-        if let Ok(g) = GlobalAlloc(GMEM_MOVEABLE, payload.1.len()) {
-            let ptr = GlobalLock(g) as *mut u8;
-            if !ptr.is_null() {
-                std::ptr::copy_nonoverlapping(payload.1.as_ptr(), ptr, payload.1.len());
-                let _ = GlobalUnlock(g);
-                if SetClipboardData(payload.0, Some(HANDLE(g.0))).is_err() {
-                    let _ = GlobalFree(Some(g));
-                }
-            }
-        }
+        put(payload.0, &payload.1);
         let _ = CloseClipboard();
         OWN_SEQ.store(GetClipboardSequenceNumber(), Ordering::Relaxed);
     }
     send();
+}
+
+/// Text as the clipboard keeps it.
+fn wide(text: &str) -> Vec<u8> {
+    text.encode_utf16().chain(Some(0)).flat_map(|c| c.to_le_bytes()).collect()
+}
+
+/// Add one format to the open clipboard.
+unsafe fn put(format: u32, bytes: &[u8]) -> bool {
+    unsafe {
+        let Ok(g) = GlobalAlloc(GMEM_MOVEABLE, bytes.len()) else { return false };
+        let ptr = GlobalLock(g) as *mut u8;
+        if !ptr.is_null() {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
+            let _ = GlobalUnlock(g);
+            if SetClipboardData(format, Some(HANDLE(g.0))).is_ok() {
+                return true;
+            }
+        }
+        let _ = GlobalFree(Some(g));
+        false
+    }
+}
+
+/* ---------- Pasting for dictation (PLAN.md section 14g) ---------- */
+
+/// The clipboard as it was before the dictated text took its place.
+struct Before {
+    formats: Vec<(u32, Vec<u8>)>,
+    /// The clipboard's sequence number with the dictated text on it. Another
+    /// number means something else was copied since, which then stays.
+    seq: u32,
+}
+
+static BEFORE: Mutex<Option<Before>> = Mutex::new(None);
+static LEND: Mutex<Option<(String, mpsc::Sender<bool>)>> = Mutex::new(None);
+static COPY: Mutex<Option<String>> = Mutex::new(None);
+
+fn post(message: u32, value: usize) -> bool {
+    let hwnd = WINDOW.load(Ordering::Relaxed);
+    hwnd != 0 && unsafe { PostMessageW(Some(HWND(hwnd as _)), message, WPARAM(value), LPARAM(0)) }.is_ok()
+}
+
+/// Put text on the clipboard for a paste, keeping what was there. Clipboard
+/// histories are told to skip it. False when the clipboard is not to be had.
+pub fn lend(text: &str) -> bool {
+    let (tx, rx) = mpsc::channel();
+    if let Ok(mut l) = LEND.lock() {
+        *l = Some((text.to_string(), tx));
+    }
+    let done = post(WM_LEND, 0) && rx.recv_timeout(Duration::from_secs(3)).unwrap_or(false);
+    if !done {
+        // Not taken up yet: it must not arrive later. If it was taken up just
+        // now, the clipboard's thread sees nobody waiting and undoes it.
+        if let Ok(mut l) = LEND.lock() {
+            l.take();
+        }
+        give_back(Duration::ZERO);
+    }
+    done
+}
+
+/// Bring the clipboard back as it was, after giving the app this long to read
+/// the text.
+pub fn give_back(after: Duration) {
+    post(WM_GIVE_BACK, after.as_millis() as usize);
+}
+
+/// Copy text for the person, like any other copy.
+pub fn copy_text(text: String) {
+    if let Ok(mut c) = COPY.lock() {
+        *c = Some(text);
+    }
+    post(WM_COPY_TEXT, 0);
+}
+
+fn copy_text_now(hwnd: HWND) {
+    let Some(text) = COPY.lock().ok().and_then(|mut t| t.take()) else { return };
+    if open(hwnd) {
+        unsafe {
+            let _ = EmptyClipboard();
+            put(CF_UNICODETEXT.0 as u32, &wide(&text));
+            let _ = CloseClipboard();
+        }
+    }
+}
+
+/// Formats that ask clipboard histories to skip what is there. They are kept
+/// too, so a copied password stays private when it comes back.
+fn private_formats() -> [u32; 4] {
+    [
+        w!("ExcludeClipboardContentFromMonitorProcessing"),
+        w!("CanIncludeInClipboardHistory"),
+        w!("CanUploadToCloudClipboard"),
+        w!("Clipboard Viewer Ignore"),
+    ]
+    .map(format)
+}
+
+/// What is worth bringing back: text, rich text, images and files. Asking for
+/// every format would make some apps (Excel) produce dozens.
+unsafe fn save() -> Vec<(u32, Vec<u8>)> {
+    let mut wanted = vec![
+        CF_UNICODETEXT.0 as u32,
+        CF_HDROP.0 as u32,
+        format(w!("HTML Format")),
+        format(w!("Rich Text Format")),
+        format(w!("PNG")),
+        // Whether files were cut or copied.
+        format(w!("Preferred DropEffect")),
+    ];
+    wanted.extend(private_formats());
+    // Windows makes each of these two from the other; take the original,
+    // which it lists first.
+    let (dib, v5) = (CF_DIB.0 as u32, CF_DIBV5.0 as u32);
+    let mut f = 0;
+    loop {
+        f = unsafe { EnumClipboardFormats(f) };
+        if f == dib || f == v5 {
+            wanted.push(f);
+        }
+        if f == 0 || f == dib || f == v5 {
+            break;
+        }
+    }
+    wanted
+        .into_iter()
+        .filter(|f| unsafe { IsClipboardFormatAvailable(*f) }.is_ok())
+        .filter_map(|f| unsafe { Some((f, global_bytes(GetClipboardData(f).ok()?)?)) })
+        .collect()
+}
+
+/// The dictated text is still what the clipboard holds.
+fn still_lent(hwnd: HWND, before: &Before) -> bool {
+    unsafe { GetClipboardSequenceNumber() == before.seq && GetClipboardOwner().is_ok_and(|o| o == hwnd) }
+}
+
+fn lend_now(hwnd: HWND) {
+    let Some((text, tx)) = LEND.lock().ok().and_then(|mut l| l.take()) else { return };
+    unsafe {
+        let _ = KillTimer(Some(hwnd), GIVE_BACK_TIMER);
+    }
+    // Two pastes in a row: what is there now is the last dictation, not the
+    // person's own.
+    let kept = take_before().filter(|b| still_lent(hwnd, b));
+    if !open(hwnd) {
+        set_before(kept);
+        let _ = tx.send(false);
+        return;
+    }
+    let ok = unsafe {
+        let formats = kept.map_or_else(|| save(), |b| b.formats);
+        let _ = EmptyClipboard();
+        let ok = put(CF_UNICODETEXT.0 as u32, &wide(&text));
+        for f in private_formats() {
+            put(f, &0u32.to_le_bytes());
+        }
+        let _ = CloseClipboard();
+        let seq = GetClipboardSequenceNumber();
+        OWN_SEQ.store(seq, Ordering::Relaxed);
+        set_before(Some(Before { formats, seq }));
+        ok
+    };
+    // The one who asked has given up waiting: undo it.
+    if tx.send(ok).is_err() {
+        give_back_now(hwnd);
+    }
+}
+
+fn give_back_now(hwnd: HWND) {
+    unsafe {
+        let _ = KillTimer(Some(hwnd), GIVE_BACK_TIMER);
+    }
+    let Some(before) = take_before() else { return };
+    // Something was copied in the meantime: that is what the person wants.
+    if !still_lent(hwnd, &before) || !open(hwnd) {
+        return;
+    }
+    unsafe {
+        let _ = EmptyClipboard();
+        for (f, bytes) in &before.formats {
+            put(*f, bytes);
+        }
+        // Windows' own history has this item from when it was copied.
+        let history = format(w!("CanIncludeInClipboardHistory"));
+        if !before.formats.is_empty() && !before.formats.iter().any(|(f, _)| *f == history) {
+            put(history, &0u32.to_le_bytes());
+        }
+        let _ = CloseClipboard();
+        OWN_SEQ.store(GetClipboardSequenceNumber(), Ordering::Relaxed);
+    }
+}
+
+fn take_before() -> Option<Before> {
+    BEFORE.lock().ok().and_then(|mut b| b.take())
+}
+
+fn set_before(before: Option<Before>) {
+    if let Ok(mut b) = BEFORE.lock() {
+        *b = before;
+    }
 }
 
 /// A small preview of a device-independent bitmap, as a 24-bit BMP data URL.

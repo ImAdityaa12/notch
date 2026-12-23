@@ -11,6 +11,8 @@ mod oauth;
 mod sync;
 mod vault;
 
+pub(crate) use oauth::random;
+
 use std::{
     collections::HashMap,
     net::TcpListener,

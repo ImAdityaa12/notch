@@ -1,6 +1,6 @@
 // Browser-only preview data, so the design can be checked without the app.
 // Open http://localhost:1420/?view=media. The views are listed in VIEWS.
-import { commands } from "./bridge";
+import { commands, heard } from "./bridge";
 import { useIsland, type Clip, type Mail, type MailAccount, type MailState, type Media, type ShelfItem, type Storage } from "../store/island";
 
 export const VIEWS = [
@@ -47,6 +47,13 @@ export const VIEWS = [
   "mail-accounts",
   "mail-new",
   "mail-several",
+  "dictation",
+  "dictation-working",
+  "dictation-done",
+  "dictation-silent",
+  "dictation-kept",
+  "dictation-failed",
+  "dictation-settings",
 ] as const;
 
 const GB = 1024 ** 3;
@@ -282,6 +289,34 @@ export function seedDemo() {
     case "mail-several":
       s.raise({ kind: "mail", mails: mail.mails.slice(0, 3) }, 1e9);
       break;
+    case "dictation":
+    case "dictation-working":
+    case "dictation-done":
+    case "dictation-silent":
+    case "dictation-kept":
+    case "dictation-failed": {
+      const none = { text: null, reason: null, device: null, retry: false };
+      const phase = view === "dictation" ? "listening" : (view.slice(10) as "working" | "done" | "silent" | "kept" | "failed");
+      const more = {
+        listening: {},
+        working: {},
+        done: {},
+        silent: { reason: "silent", device: "Microphone Array (Realtek(R) Audio)" },
+        kept: { reason: "moved", text: "Can we move the review to 5 in the evening? I will send the new build before that, aur tum bhi ek baar dekh lena." },
+        failed: { reason: "engine", retry: true },
+      }[phase];
+      s.set({ media: paused, dictation: { ...none, ...more, phase } });
+      if (phase === "listening") {
+        // Syllables, roughly.
+        setInterval(() => heard(Math.max(0, Math.sin(performance.now() / 130)) * Math.random() * 0.16), 50);
+      }
+      break;
+    }
+    case "dictation-settings": {
+      const { settings } = useIsland.getState();
+      s.set({ open: true, panel: "settings", media: paused, settings: { ...settings, modules: { ...settings.modules, dictation: true } } });
+      break;
+    }
     case "timer":
       s.set({ media: paused });
       s.timerStart();

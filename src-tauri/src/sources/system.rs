@@ -174,8 +174,10 @@ pub(crate) fn idle_ms() -> u32 {
 
 /// Apps using a device, from the privacy store Windows keeps for the
 /// microphone and camera indicators: an app is using it while its
-/// `LastUsedTimeStop` is 0. Desktop apps sit under `NonPackaged`.
+/// `LastUsedTimeStop` is 0. Desktop apps sit under `NonPackaged`. Notch itself
+/// is left out: while it listens, the island already shows that.
 fn in_use(device: &str) -> Vec<String> {
+    let own = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
     let base = format!(
         "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\{device}"
     );
@@ -197,6 +199,9 @@ fn in_use(device: &str) -> Vec<String> {
                     // C:#Program Files#Zoom#bin#Zoom.exe
                     key.replace('#', "\\")
                 };
+                if name.eq_ignore_ascii_case(&own) {
+                    continue;
+                }
                 let name = crate::sources::media::app_name(&name);
                 if !names.contains(&name) {
                     names.push(name);

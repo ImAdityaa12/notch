@@ -84,8 +84,12 @@ pub fn set_hidden(app: &AppHandle, why: Hide, on: bool) {
             let _ = win.show();
         }
     }
-    // The search shortcut is let go while the island is hidden.
+    // The shortcuts are let go while the island is hidden, and the speech
+    // engine leaves the graphics card to the game or video.
     crate::hotkey::refresh();
+    if hidden {
+        crate::dictation::rest();
+    }
 }
 
 pub fn is_paused(app: &AppHandle) -> bool {

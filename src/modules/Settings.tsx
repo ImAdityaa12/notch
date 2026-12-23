@@ -6,7 +6,7 @@ import { commands } from "../lib/bridge";
 import { cn } from "../lib/format";
 import { useKeyboardField } from "../lib/hooks";
 import { pickIdleMedia, setIdleMedia, useIdleMedia } from "../lib/idleMedia";
-import { THEMES, useIsland, type IdleText, type Modules } from "../store/island";
+import { THEMES, useIsland, type HotkeyName, type IdleText, type Modules } from "../store/island";
 
 const IDLE_TEXT: [IdleText, string][] = [
   ["time", "Time"],
@@ -34,7 +34,6 @@ export function SettingsPanel() {
   const access = useIsland((s) => s.notificationAccess);
   const hotkey = useIsland((s) => s.hotkey);
   const { modules } = settings;
-  const taken = !!hotkey && !hotkey.ok && hotkey.key === settings.paletteHotkey && !!hotkey.key;
 
   return (
     <div className="-mx-1 flex max-h-[372px] flex-col gap-1 overflow-y-auto px-1 pb-0.5">
@@ -105,13 +104,15 @@ export function SettingsPanel() {
         </Row>
       )}
       <Row label="Search apps">
-        <HotkeyField value={settings.paletteHotkey} />
+        <HotkeyField
+          name="palette"
+          title="Search shortcut"
+          value={settings.paletteHotkey}
+          onSave={(paletteHotkey) => commands.setSettings({ paletteHotkey })}
+        />
       </Row>
-      {taken && (
-        <p className="-mt-1 mb-1 shrink-0 text-right text-12 text-fg-muted">
-          Another app already uses {settings.paletteHotkey}. Pick another
-        </p>
-      )}
+      <Taken value={settings.paletteHotkey} status={hotkey} />
+      <DictationRows />
       {modules.storage && (
         <Row label="Clean caches weekly">
           <Toggle
@@ -211,7 +212,52 @@ function IdleTextInput({ value }: { value: string }) {
   );
 }
 
-const DEFAULT_HOTKEY = "Ctrl+K";
+/** Hold to talk: on or off, and its shortcut. */
+function DictationRows() {
+  const on = useIsland((s) => s.settings.modules.dictation);
+  const value = useIsland((s) => s.settings.dictation.hotkey);
+  const status = useIsland((s) => s.dictationHotkey);
+  const installed = useIsland((s) => s.dictationInstalled);
+  return (
+    <>
+      <Row label="Dictation">
+        <Toggle
+          label="Dictation"
+          checked={on}
+          onChange={(dictation) => commands.setSettings({ modules: { dictation } })}
+        />
+      </Row>
+      {on && (
+        <>
+          <p className="-mt-1 mb-1 shrink-0 text-12 text-fg-muted">
+            {installed
+              ? "Hold the shortcut in any app, talk, then let go. Your speech stays on this PC"
+              : "The speech engine is not on this PC, so dictation cannot run yet"}
+          </p>
+          <Row label="Hold to talk">
+            <HotkeyField
+              name="dictation"
+              title="Hold to talk shortcut"
+              value={value}
+              onSave={(hotkey) => commands.setSettings({ dictation: { hotkey } })}
+            />
+          </Row>
+          <Taken value={value} status={status} />
+        </>
+      )}
+    </>
+  );
+}
+
+/** Says so when Windows did not give Notch a shortcut. */
+function Taken({ value, status }: { value: string; status: { key: string; ok: boolean } | null }) {
+  if (!value || !status || status.ok || status.key !== value) return null;
+  return (
+    <p className="-mt-1 mb-1 shrink-0 text-right text-12 text-fg-muted">{value} is already in use. Pick another</p>
+  );
+}
+
+const DEFAULT_HOTKEY: Record<HotkeyName, string> = { palette: "Ctrl+K", dictation: "Ctrl+Shift+Space" };
 
 /** A key's name from KeyboardEvent.code, as Rust reads it back. Null for
  *  modifiers and keys a shortcut cannot use. */
@@ -239,25 +285,35 @@ function keyName(code: string): string | null {
 /** Click, then press the new shortcut. Esc keeps the old one, Backspace
  *  turns it off. A letter alone is refused: it would take that key from
  *  every app. */
-function HotkeyField({ value }: { value: string }) {
-  const recording = useIsland((s) => s.recordingHotkey);
-  const set = useIsland((s) => s.set);
+function HotkeyField({
+  name: slot,
+  title,
+  value,
+  onSave,
+}: {
+  name: HotkeyName;
+  title: string;
+  value: string;
+  onSave: (combo: string) => void;
+}) {
+  const recording = useIsland((s) => s.recordingHotkey === slot);
   const [hint, setHint] = useState<string | null>(null);
   const keyboard = useKeyboardField<HTMLButtonElement>();
   const stop = () => {
-    set({ recordingHotkey: false });
+    // Going from one field to the other, that one may be recording by now.
+    if (useIsland.getState().recordingHotkey === slot) commands.recordHotkey(null);
     setHint(null);
   };
-  useEffect(() => () => useIsland.getState().set({ recordingHotkey: false }), []);
+  useEffect(() => stop, []);
   const save = (combo: string) => {
-    commands.setSettings({ paletteHotkey: combo });
+    onSave(combo);
     stop();
   };
   return (
     <div className="flex items-center gap-1">
       <button
         type="button"
-        aria-label={recording ? "Press the new shortcut" : `Search shortcut: ${value || "off"}. Click to change`}
+        aria-label={recording ? "Press the new shortcut" : `${title}: ${value || "off"}. Click to change`}
         onPointerDown={keyboard.onPointerDown}
         onFocus={keyboard.onFocus}
         onBlur={(e) => {
@@ -265,7 +321,7 @@ function HotkeyField({ value }: { value: string }) {
           keyboard.onBlur(e);
         }}
         onClick={() => {
-          set({ recordingHotkey: true });
+          commands.recordHotkey(slot);
           setHint(null);
         }}
         onKeyDown={(e) => {
@@ -295,12 +351,12 @@ function HotkeyField({ value }: { value: string }) {
           <span className="px-1.5">Off</span>
         )}
       </button>
-      {!recording && value !== DEFAULT_HOTKEY && (
-        <Chip selected={false} onClick={() => save(DEFAULT_HOTKEY)}>
+      {!recording && value !== DEFAULT_HOTKEY[slot] && (
+        <Chip selected={false} onClick={() => save(DEFAULT_HOTKEY[slot])}>
           Reset
         </Chip>
       )}
-      {!recording && value === DEFAULT_HOTKEY && (
+      {!recording && slot === "palette" && value === DEFAULT_HOTKEY[slot] && (
         <Chip selected={false} onClick={() => save("")}>
           Turn off
         </Chip>
