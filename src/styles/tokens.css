@@ -17,6 +17,15 @@
   /* Unread notifications. */
   --color-unread: #3e8cff;
 
+  /* Mail accounts, told apart by a small dot. Muted, and away from the
+     green, red and blue that already mean something. */
+  --color-acct-sky: #7fb2d6;
+  --color-acct-amber: #d3a55f;
+  --color-acct-violet: #a08fd8;
+  --color-acct-teal: #62b0ab;
+  --color-acct-rose: #cf8ba3;
+  --color-acct-lime: #a3b765;
+
   --font-sans: "Geist Variable", system-ui, sans-serif;
   --font-mono: "Geist Mono Variable", ui-monospace, monospace;
 

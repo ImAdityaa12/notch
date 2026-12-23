@@ -7,6 +7,7 @@ pub mod brightness;
 pub mod clipboard;
 pub mod devices;
 pub mod downloads;
+pub mod gmail;
 pub mod media;
 pub mod notifications;
 pub mod stats;
@@ -26,4 +27,5 @@ pub fn start(app: &AppHandle) {
     notifications::start(app);
     stats::start(app);
     storage::start(app);
+    gmail::start(app);
 }

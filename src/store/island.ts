@@ -149,6 +149,41 @@ export type CleanResult = { freed: number; skipped: { name: string; reason: stri
 
 export type Choice = "always" | "ask" | "never";
 
+/** A mail in the inbox list. Sender and subject come from strangers: plain
+ *  text only, never HTML. */
+export type Mail = {
+  /** The account's address, as in settings. */
+  account: string;
+  id: string;
+  from: string;
+  address: string;
+  subject: string;
+  atMs: number;
+  unread: boolean;
+};
+
+/** How an account is doing. "signin", "client" and "blocked" wait for the
+ *  person; the rest are tried again by themselves. */
+export type MailStatus = "loading" | "ok" | "offline" | "signin" | "client" | "api" | "blocked" | "busy";
+
+export type MailState = {
+  status: Record<string, MailStatus>;
+  /** Every account's latest inbox mails, newest first. */
+  mails: Mail[];
+  /** The secret of the user's own client is saved. It stays in Rust. */
+  hasSecret: boolean;
+  /** This development build has a Google client of its own, from `.env`. */
+  builtIn: boolean;
+  signIn: { waiting: boolean; error: string | null };
+};
+
+export const MAIL_COLORS = ["sky", "amber", "violet", "teal", "rose", "lime"] as const;
+export type MailColor = (typeof MAIL_COLORS)[number];
+export type MailAnnounce = "all" | "primary" | "important" | "none";
+export type MailAccount = { email: string; name: string; color: MailColor; announce: MailAnnounce };
+/** Local "HH:MM"; may run past midnight. */
+export type QuietHours = { on: boolean; from: string; to: string };
+
 /** An app from the Start menu's All apps list. */
 export type AppEntry = { id: string; name: string };
 
@@ -162,6 +197,7 @@ export type Modules = {
   devices: boolean;
   privacy: boolean;
   storage: boolean;
+  mail: boolean;
 };
 
 export type Theme = "classic" | "glass";
@@ -193,6 +229,8 @@ export type Settings = {
   /** Storage cleanup: each rule's choice (absent: its tier) and the weekly
    *  clean. */
   cleanup: { choices: Record<string, Choice>; weekly: boolean; lastAuto?: number | null };
+  /** Gmail accounts and the user's own Google client ID. */
+  mail: { clientId: string; accounts: MailAccount[]; quiet: QuietHours };
 };
 
 export const defaultSettings: Settings = {
@@ -212,11 +250,13 @@ export const defaultSettings: Settings = {
     devices: true,
     privacy: true,
     storage: true,
+    mail: true,
   },
   pinnedApps: null,
   paletteHotkey: "Ctrl+K",
   position: null,
   cleanup: { choices: {}, weekly: false },
+  mail: { clientId: "", accounts: [], quiet: { on: false, from: "22:00", to: "07:00" } },
 };
 
 /** Short-lived views that replace the island's content for a moment. */
@@ -241,11 +281,12 @@ export type Alert =
   | { kind: "download-done"; id: number; name: string; path: string; bytes: number }
   | { kind: "device"; id: number; deviceId: string; name: string; connected: boolean }
   | { kind: "storage-low"; id: number; percent: number; free: number }
-  | { kind: "storage-freed"; id: number; freed: number; skipped: { name: string; reason: string }[] };
+  | { kind: "storage-freed"; id: number; freed: number; skipped: { name: string; reason: string }[] }
+  | { kind: "mail"; id: number; mails: Mail[] };
 
 type AlertInput = Alert extends infer A ? (A extends Alert ? Omit<A, "id"> : never) : never;
 
-export type Tab = "home" | "notifications" | "stats" | "timer" | "shelf" | "clipboard" | "system";
+export type Tab = "home" | "notifications" | "stats" | "mail" | "shelf" | "clipboard" | "system";
 
 export type Timer = {
   durationMs: number;
@@ -291,6 +332,8 @@ type State = {
   hotkey: { key: string; ok: boolean } | null;
   /** The last storage scan. */
   storage: Storage | null;
+  /** Null until Rust reports, or with no account. */
+  mail: MailState | null;
   /** The clean that is running, or the last one. */
   cleaning: CleanProgress | null;
   cleanPending: CleanPending | null;
@@ -299,8 +342,9 @@ type State = {
 
   hover: boolean;
   open: boolean;
-  /** What the open panel shows: the tabs, settings, or the cleanup list. */
-  panel: "tabs" | "settings" | "cleanup";
+  /** What the open panel shows: the tabs, settings, the cleanup list, or
+   *  the mail accounts. */
+  panel: "tabs" | "settings" | "cleanup" | "mail";
   /** App search is up. It has the keyboard while it is. */
   palette: boolean;
   launch: Launch | null;
@@ -319,6 +363,9 @@ type State = {
   alert: Alert | null;
   timer: Timer;
   tab: Tab;
+  /** Opened to show this tab (a mail alert), so music does not switch to
+   *  home. Until the island closes. */
+  tabAsked: boolean;
 };
 
 type Actions = {
@@ -329,7 +376,8 @@ type Actions = {
   timerStart: () => void;
   timerPause: () => void;
   timerReset: () => void;
-  timerPreset: (minutes: number) => void;
+  /** Start a new timer now, in place of any other. */
+  timerRun: (ms: number) => void;
 };
 
 let seq = 0;
@@ -358,6 +406,7 @@ export const useIsland = create<State & Actions>()((set, get) => ({
   settings: defaultSettings,
   hotkey: null,
   storage: null,
+  mail: null,
   cleaning: null,
   cleanPending: null,
   cleanResult: null,
@@ -377,6 +426,7 @@ export const useIsland = create<State & Actions>()((set, get) => ({
   alert: null,
   timer: { durationMs: 25 * 60_000, endsAt: null, remainingMs: 25 * 60_000 },
   tab: "home",
+  tabAsked: false,
 
   set: (patch) => set(patch),
 
@@ -416,10 +466,7 @@ export const useIsland = create<State & Actions>()((set, get) => ({
     set({ timer: { ...t, endsAt: null, remainingMs: t.durationMs } });
   },
 
-  timerPreset: (minutes) => {
-    const ms = minutes * 60_000;
-    set({ timer: { durationMs: ms, endsAt: null, remainingMs: ms } });
-  },
+  timerRun: (ms) => set({ timer: { durationMs: ms, endsAt: Date.now() + ms, remainingMs: ms } }),
 }));
 
 /* ---------- What the island shows (PLAN.md section 3) ---------- */
@@ -462,7 +509,7 @@ export function availableTabs(s: Pick<State, "settings">): Tab[] {
   const tabs: Tab[] = ["home"];
   if (m.notifications) tabs.push("notifications");
   tabs.push("stats");
-  if (m.timer) tabs.push("timer");
+  if (m.mail) tabs.push("mail");
   if (m.shelf) tabs.push("shelf");
   if (m.clipboard) tabs.push("clipboard");
   tabs.push("system");
@@ -485,6 +532,11 @@ export function cleanable(settings: Settings, i: StorageItem) {
 /** Something is using the microphone or camera right now. */
 export function recording(p: Privacy) {
   return p.mic.length > 0 || p.camera.length > 0;
+}
+
+/** How many of the listed mails are unread. */
+export function unreadMail(s: Pick<State, "mail">) {
+  return s.mail?.mails.filter((m) => m.unread).length ?? 0;
 }
 
 /** Notifications newer than the last time the panel showed them. */

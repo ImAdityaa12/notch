@@ -190,10 +190,10 @@ export function Island() {
   useEffect(() => {
     const s = useIsland.getState();
     if (!state.open) {
-      if (s.panel !== "tabs") s.set({ panel: "tabs" });
+      if (s.panel !== "tabs" || s.tabAsked) s.set({ panel: "tabs", tabAsked: false });
       return;
     }
-    if (s.panel !== "tabs" || s.dragOver) return;
+    if (s.panel !== "tabs" || s.dragOver || s.tabAsked) return;
     const tabs = availableTabs(s);
     if (s.media?.playing) s.set({ tab: "home" });
     else if (!tabs.includes(s.tab)) s.set({ tab: tabs[0] });

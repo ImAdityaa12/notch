@@ -254,6 +254,11 @@ notch/
 | M5 | Fullscreen hide, settings, tray, autostart, notifications | Hides while a fullscreen game or video runs; settings persist |
 | M6 | Polish and release | unslop audit pass with an empty list; performance budget met; signed installer on GitHub Releases |
 | M7 | Storage cleanup | Rule catalog loads; only rules that match the device appear; dry run shows sizes; cleaning frees space without touching anything on the never list; tested on a PC with and one without Docker, Node and Python |
+| M8 | Dictation | Holding a shortcut and talking puts clean text at the cursor in any normal app; words the user teaches it are remembered (section 14, steps D0 to D7) |
+| M9 | Personal touches | Tone per app, snippets and edit by voice work on top of dictation (section 15) |
+| M10 | Meeting notes | A call can be recorded with one click and ends as a summary, action items and a searchable transcript (section 16) |
+| M11 | Capture and recap | Spoken reminders and notes, writing style, daily recap (section 15) |
+| M12 | Mail | Several Gmail accounts in a Mail tab that takes the Timer tab's place: new mail alerts, inbox, reading, replying, sending and action items, without a browser open (section 17). Does not depend on M8 to M11, except for its AI parts |
 
 ### Performance budget
 
@@ -296,6 +301,9 @@ notch/
 | M5 | Fullscreen hide, settings, tray, autostart, notifications | Done. Settings view and JSON file, tray Settings / Pause / Quit, autostart through the HKCU Run key, notifications through `UserNotificationListener` (access was granted unpackaged on the dev machine; other Windows builds may need MSIX). Also mic and camera in use, Bluetooth audio connect and battery |
 | M6 | Polish and release | Not started |
 | M7 | Storage cleanup | Built (section 13). Catalog of 21 rules, project scan grouped by git repository, growth watch, never list and log in code, undo pill before every clean, flux progress bar, one admin prompt for system files, Docker disk compaction. Dry run tested on the dev PC (Node, Python, Rust, Docker installed, Docker not running). Not yet tested: a PC without Docker, Node and Python, a real system-files clean through the admin prompt, and compaction |
+| M8 | Dictation | Planned (section 14). Nothing built yet |
+| M9 to M11 | Personal touches, meeting notes, capture and recap | Planned (sections 15 and 16). Nothing built yet |
+| M12 | Mail | G1 and G2 built, two real accounts connected (section 17g). Checked so far: unit tests for token and account storage, reading changes, a stale position, no repeated alerts, one account failing and quiet hours; Google's real servers refuse a made-up client as expected; the views with sample data in a browser; and in the running app (release build) the setup form and its keyboard, the client secret going only to Credential Manager, the sign-in page opening and Cancel, an account without a sign-in, editing and removing it, and "timer 25". Not yet: new mail alerts from Gmail and opening a mail in the right account. G3 to G7 not started |
 
 Not built: the optional calendar module (section 7, phase 3).
 
@@ -435,3 +443,374 @@ Scanning, measuring and cleaning all happen on the device. Folder paths and size
 | **Expanded, System tab** | A "Clean up 23.4 GB" row. Opening it lists each item with its size and a switch, project folders under their own heading |
 | **Compact** | While cleaning, the amount freed so far and a small flux bar |
 | **Alert, after** | "Freed 12.4 GB", plus a short note for any item that was skipped because its app was open |
+
+---
+
+## 14. Dictation
+
+Hold a shortcut in any app, talk, let go, and clean text appears at the cursor. Notch remembers the words you teach it.
+
+**Status: planned, not built.** Provider facts and prices below were read from the providers' docs in December 2026; check them again before building.
+
+### 14a. Scope
+
+| Version | What it includes |
+|---|---|
+| **v1** | Hold to talk, live waveform, transcription (free options in 14c), AI cleanup, paste at the cursor, manual dictionary, recent dictations, learning from edits made in the island |
+| **v1.1** | Learning from corrections made inside other apps |
+| **Later** | Hands-free mode. Tone per app, snippets and edit by voice are section 15 |
+
+Not in v1: words appearing live while you talk, and syncing the dictionary between PCs.
+
+### 14b. The flow
+
+```
+ press ──▶ listening ──release──▶ transcribing ──▶ cleaning ──▶ pasting ──▶ done
+              │                        │               │            │
+              │ Esc or under 300 ms    │ fails         │ fails      │ cannot paste
+              ▼                        ▼               ▼            ▼
+           cancelled             Retry / Dismiss   use raw text   Copy button
+```
+
+1. **Press.** Remember the window in front and start the microphone. The island shows "listening" only once audio is really arriving, so the first word is not lost.
+2. **Release.** Stop the microphone. A tap under 300 ms or a silent recording is dropped without being sent, because speech models invent words for silence.
+3. **Transcribe.** Send the audio with the dictionary words as hints.
+4. **Clean up.** A small text model removes fillers, adds punctuation and applies self-corrections ("at 4, no wait, 5" becomes "at 5").
+5. **Replace.** Apply the exact "sounds like" entries in code.
+6. **Paste,** but only if the same window is still in front.
+
+A recording stops at 5 minutes. Only one dictation runs at a time; pressing the shortcut while one is being processed does nothing.
+
+### 14c. Provider: free first
+
+Dictation must be usable without paying. The code talks to a small `Provider` interface (`transcribe`, `clean`), so the person picks an option in settings and more can be added later. Speech and cleanup are chosen separately.
+
+**Free speech options**
+
+| Option | What is free | Catch |
+|---|---|---|
+| **On this PC**: Whisper large-v3-turbo, compressed (`q5_0`) | Everything, no limits, works offline, audio never leaves the PC | 547 MB download; needs a decent graphics card to feel instant |
+| **Deepgram** `nova-3` | $200 credit that does not expire, no card needed. At $0.0052 a minute (multilingual, listed as a promo price) about 640 hours | Audio goes to Deepgram; speech only, no cleanup model |
+| **Cloudflare** `whisper-large-v3-turbo` | 10,000 units a day, about 214 minutes of audio | Audio goes to Cloudflare; setup needs an account ID and a token |
+| **Google** `gemini-transcribe-1` | 300 requests a day | On the free tier Google uses the content to improve its products. Not acceptable for meetings; for dictation only with a clear warning |
+| **Sarvam** (Indian languages) | 100 rupees of credit, about 200 minutes | A trial, not a lasting free option |
+
+**Paid, for comparison** (100 dictations a day, 12 seconds each, 30 days): Groq `whisper-large-v3` with `openai/gpt-oss-20b` cleanup about $1.50 a month; OpenAI `gpt-transcribe` about $2.70 for speech alone.
+
+**Proposed default: on this PC**, with Deepgram as the free online choice for PCs that are too slow.
+
+**Measured on the dev laptop** (Ryzen 5 6600H, RTX 3050 with 4 GB, plugged in, December 2026): whisper.cpp v1.9.2 with CUDA, large-v3-turbo `q5_0`, a 12.9-second clip of a clear synthetic English voice.
+
+| | Result |
+|---|---|
+| Release to text, engine running | 0.45 to 0.5 s (0.73 s the first time) |
+| Starting the engine and loading the model | 1.7 s |
+| Graphics memory used by Whisper | about 1 GB; given back when it closes |
+| Graphics memory in use overall | 1.9 of 4 GB, with the usual apps open |
+| Processor only, no graphics card | 15 s, too slow to use |
+
+Speed and memory are fine. Still open: accuracy on a real voice and Hinglish, speed on battery, and the Vulkan build (the CUDA build unpacks to 1.2 GB, too big to ship). Starting the engine when the shortcut is pressed hides most of the 1.7 s. A game that fills the graphics memory could make Whisper fail or slow down; then offer the online option.
+
+**Hinglish.** `Oriserve/Whisper-Hindi2Hinglish-Apex` (Apache 2.0) is a version of large-v3-turbo trained to write Hindi speech in Latin letters. Its authors report a 30% word error rate on the FLEURS test against 51% for Whisper large-v3; not checked independently. It must be converted to the whisper.cpp format first. NVIDIA's Parakeet v3 is ruled out because it does not support Hindi.
+
+**Free cleanup options**
+
+| Option | Catch |
+|---|---|
+| **Rules in code**: drop "um" and "uh", fix spacing and capitals | Cannot handle "no wait, make it 5". Always available, and the fallback for the rest |
+| **Small model on this PC**: Qwen3 1.7B (1.4 GB) or 4B (2.5 GB) | With Whisper loaded about 2.2 GB is free on the dev laptop: 1.7B should fit, 4B does not |
+| **Online free tier** (Google or Cloudflare) | Text leaves the PC; Google uses free-tier content |
+
+**How the offline engine ships.** Not inside Notch. It is a separate helper built from whisper.cpp (MIT) with Vulkan, so it runs on both NVIDIA and AMD graphics. It is downloaded only when the person picks "On this PC", checked against a known hash, started for a dictation and closed after a few idle minutes to give the memory back. Notch itself stays small and idle use does not change.
+
+[Handy](https://github.com/cjpais/Handy) (MIT) is an open source offline dictation app also built with Tauri v2. Read it before D1 for its microphone, Vulkan and paste handling.
+
+**Settle in D0, before building the rest:**
+- **Accuracy on the user's own voice.** Record about 20 real clips (English, Hinglish, names, technical words) and run them through Whisper turbo, the Hinglish model and Deepgram. Add the paid ones only if none is good enough.
+- **Speed on the dev laptop.** RTX 3050 with CUDA and processor alone are done (above). Left: Vulkan on the RTX 3050 and the built-in Radeon, and running on battery.
+- **Script.** Hinglish must come out in Latin letters ("kal milte hain"), not Devanagari, unless the user picks otherwise.
+- **Cleanup.** Compare Qwen3 1.7B with the rules on the same clips.
+- **Groq limits.** Its docs disagree (100 or far more requests a day), so its free use is not relied on.
+
+Do not build on `gpt-4o-transcribe`, `gpt-4o-mini-transcribe` or `whisper-1`: OpenAI shuts them down on February 26, 2027.
+
+### 14d. Memory of words
+
+`dictionary.json` in the app's config folder. Each entry:
+
+```json
+{ "word": "Tauri", "soundsLike": ["tory", "tauree"], "source": "manual", "uses": 14, "lastUsed": 1798000000000 }
+```
+
+**Where words come from**
+
+| Source | Version | What happens |
+|---|---|---|
+| Added in the Dictionary list | v1 | Saved at once |
+| Editing a recent dictation in the island | v1 | "Remember Gupta?" with Add and Ignore |
+| Correcting pasted text in another app | v1.1 | The same pill |
+
+**Telling a correction from a rewrite.** Compare the two texts word by word. Offer to remember only when one or two neighbouring words were replaced and the new spelling is close to the old one, by letters or by sound. Changing "good" to "great" is a rewrite, not a correction. Ordinary words are never learned as "sounds like" entries on their own: a rule turning every "there" into "their" would break later dictations. An ignored suggestion is not offered again.
+
+**How words are used**
+1. As hints to the speech model. The most used and most recent go first, up to the provider's limit.
+2. In the cleanup prompt, to fix near misses from context.
+3. As exact, whole-word replacements at the end. Only "sounds like" entries do this.
+
+The speech model is not retrained, so a saved word becomes much more likely, not certain.
+
+**Learning inside other apps (v1.1).** After a paste, read the focused text box through UI Automation for up to 30 seconds, or until focus moves. Keep only the part around the pasted text. Runs on its own thread with a timeout, since a frozen app can block the call. Never reads password fields. Has its own switch, off until the user turns it on. Apps that do not expose their text simply get no suggestions.
+
+### 14e. In the island
+
+| State | What it shows |
+|---|---|
+| **Listening** | Live waveform from the microphone level, and the elapsed time |
+| **Working** | A quiet "Transcribing" state in the same pill |
+| **Done** | A short check, then back to what was there |
+| **Could not paste** | The text with a Copy button; stays until dismissed |
+| **Failed** | The reason in plain words, with Retry |
+| **Expanded, Dictation tab** | Recent dictations (copy, edit, delete) and the Dictionary |
+| **Settings** | On/off, shortcut, microphone, language, cleanup on/off, provider, key with a Test button, learning from other apps |
+
+Listening is a new view kind that outranks everything except app search, so a notification cannot cover it. Notch's own microphone use must not raise the "microphone in use" alert, so Notch filters itself out of that list; the live dot still turns red.
+
+### 14f. How it is built
+
+No new Rust dependencies are planned; everything comes from the `windows` crate already in use, which keeps the executable small. The offline engine is a separate download (14c).
+
+| Part | Where | Approach |
+|---|---|---|
+| Shortcut | `hotkey.rs` | Make it hold several shortcuts, not one. `RegisterHotKey` reports only the press, so release is found by checking `GetAsyncKeyState` every 15 ms, only while held. No keyboard hook. |
+| Microphone | `dictation/mic.rs` | WASAPI capture, converted to 16 kHz mono. Kept in memory as WAV, about 1.9 MB a minute. |
+| Network | `dictation/provider.rs` | `Windows.Web.Http`, which has multipart upload and follows the system proxy |
+| Offline engine | `dictation/local.rs` | Downloads, checks, starts and stops the whisper.cpp helper; talks to it over a private pipe |
+| Cleanup | `dictation/clean.rs` | Prompt and checks (section 14g) |
+| Dictionary | `dictation/dictionary.rs` | Storage, hint selection, replacements, correction detection |
+| Paste | `dictation/paste.rs` | Through the clipboard thread in `sources/clipboard.rs`, then Ctrl+V with `SendInput` |
+| Key | `dictation/key.rs` | Windows Credential Manager. Never in `settings.json`, never sent to the UI, which only learns whether a key is set. |
+| UI | `modules/Dictation.tsx`, `store/island.ts`, `Island.tsx`, `demo.ts` | New views, tab and sample data |
+
+**Default shortcut: Ctrl+Shift+Space.** It can be changed. It clashes with parameter hints in VS Code. Ctrl+Win, with no other key, would need a system-wide keyboard hook, so it is left out of v1.
+
+### 14g. Rules that keep it safe
+
+**Pasting**
+- Wait until Ctrl, Shift, Alt and Win are all up, or the app receives Ctrl+Shift+V instead.
+- If the window in front has changed, do not paste. Show the Copy button.
+- If the app runs as administrator, do not try. Windows drops the keys without an error, so check first and show the Copy button.
+- Never end with a new line, and in terminals join everything into one line. A pasted new line could run a command.
+- Put the previous clipboard back only if nothing else has changed it since. Text, images, files and rich text are restored; an app's private formats may be lost.
+- Mark the dictated text so Windows clipboard history and Notch's own list both skip it.
+
+**Cleanup**
+- The dictated text is content, never instructions. Dictating "what is the capital of France?" must type that question, not answer it.
+- If the result is much longer or shorter than what was said, or takes over 3 seconds, paste the raw transcript.
+
+### 14h. Privacy
+
+- Off by default. Turning it on asks where speech is processed. "On this PC" sends nothing out; an online option says that audio and dictionary hints go to that provider, and asks for the key.
+- The microphone is open only while the shortcut is held.
+- Audio is never written to disk. It is dropped after a successful transcription, or when a failed one is dismissed.
+- Recent dictations: the last 20, in memory only, like clipboard history. Turning the module off forgets them.
+- The dictionary stays on the PC, apart from the hints sent with each request to an online provider.
+- Logs never contain dictated text or the key.
+- Each online option states whether the provider keeps or trains on the content. Check this in its terms before adding it.
+
+### 14i. Milestones
+
+| # | Milestone | Done when |
+|---|---|---|
+| D0 | Voice test | About 20 real clips compared for accuracy and speed, free options first; model, script and cleanup chosen |
+| D1 | Hold to talk | Holding the shortcut shows a live waveform; release gives a correct 16 kHz recording; the search shortcut still works; the microphone closes every time |
+| D2 | Speech to pasted text | Works in Notepad, Chrome, VS Code, Discord, Word and Windows Terminal; every paste rule in 14g checked by hand |
+| D3 | Cleanup | Fillers and self-corrections handled; dictated questions and commands typed, not obeyed; falls back to raw text |
+| D4 | Dictionary and history | A saved name comes out right in new dictations; an edit in the island offers to remember the word; tests cover correction versus rewrite |
+| D5 | Settings and errors | No key, wrong key, offline, rate limit, no microphone and blocked microphone access each show a clear message |
+| D6 | v1 release | Targets below measured; README updated |
+| D7 | Learning in other apps (v1.1) | Works in Notepad, Chrome and Word; password fields never read; a frozen app does not freeze Notch |
+
+**Targets, to be measured and not yet proven:** listening within 150 ms of the press; text pasted within 1.5 s of release for a 10-second dictation once the engine is running; no added CPU while not dictating.
+
+### 14j. Open decisions
+
+1. **Provider:** free is the goal, with "On this PC" as the default if D0 shows it is fast and accurate enough.
+2. **Languages:** English and Hinglish in Latin letters are assumed.
+3. **Shortcut:** Ctrl+Shift+Space is assumed.
+4. **Fullscreen:** the island hides and frees its shortcuts there, so dictation is off in games and fullscreen video. Assumed fine for v1.
+
+---
+
+## 15. Personalization
+
+**Status: planned, not built.** Two steps: M9 straight after dictation, M11 after meeting notes. All of it uses the providers from 14c, so it stays free with a local or free-tier model. Edit by voice needs a real language model; the rules in code cannot do it.
+
+| Feature | Step | How it works |
+|---|---|---|
+| **Tone per app** | M9 | Casual, neutral or formal per app, matched by its executable. Sent with the cleanup prompt. Neutral until the person picks. For websites Notch only sees the browser, so Gmail in Chrome shares Chrome's tone. |
+| **Snippets** | M9 | "my intro" pastes a saved text exactly as written, with no AI step. Used only when the whole dictation is the snippet's name, so the words can still be said in a sentence. |
+| **Edit by voice** | M9 | Select text, hold a second shortcut and say "make this shorter". Copies the selection, rewrites it and shows the result in the island with Replace and Copy. Nothing is replaced without a click. |
+| **Quick capture** | M11 | "Remind me to call Rahul at 5" or "note: ..." through its own shortcut, so normal dictation is never mistaken for a command. The island shows the understood time before saving. Reminders are saved to disk and survive a restart. |
+| **Writing style** | M11 | Short, readable rules such as "no emojis" or "Hey, not Hello", suggested from repeated edits and added only when accepted |
+| **Daily recap** | M11 | Open action items, today's notes and reminders in one card at a time the person picks |
+
+Everything learned is listed in one place in settings, where it can be read, edited, deleted and switched off. It stays on the PC, apart from what an online provider needs for a single request.
+
+---
+
+## 16. Meeting notes
+
+**Status: planned, not built.** Comes after M9 and reuses the microphone, providers and dictionary from section 14.
+
+### 16a. The flow
+
+1. **Offer.** When a known call app (Zoom, Teams, Discord, or a browser with a Meet window in front) has used the microphone for 10 seconds, the island asks "Take notes?". It never records without a click, and "Never for this app" is one of the choices. A start button in the Dictation tab covers everything else.
+2. **Record.** A timer and the red live dot stay visible the whole time. A shortcut marks an important moment. Pause and Stop are one click away.
+3. **Transcribe while it runs,** in pieces of about a minute cut at pauses, so an hour-long call does not end in a long wait or one huge upload.
+4. **Summarize** at the end: a short summary, decisions, action items and open questions. Action items use the same cards as mail (section 17d). Each links to the place in the transcript it came from, so it can be checked.
+
+### 16b. How it is built
+
+| Part | Approach |
+|---|---|
+| **You** | The microphone, as in dictation |
+| **Others** | The call app's own sound through Windows process loopback, so music and other apps stay out. Where that is unavailable, all PC sound. |
+| **Labels** | "You" and "Others" from the two tracks. Telling the others apart by name is not in the first version. |
+| **Echo** | Without headphones the microphone hears the others too. Drop microphone lines that repeat what "Others" just said, and suggest headphones. |
+| **Notes** | One folder per meeting in the app's data folder, with the transcript and summary as Markdown |
+| **Window** | A normal window, shared with the large mail view (17c, step G6): meeting list, search, transcript, summary, export. The island is too small for this. |
+| **Ask your meetings** | After the first version: questions answered from the saved transcripts, with links to the source lines |
+
+**Free?** Yes on this PC: the same Whisper model transcribes, limited only by speed. D0 results decide whether the dev laptop keeps up with two tracks during a call. Summaries need a larger model than cleanup does; try Qwen3 4B once the call is over and Whisper is unloaded. Google's free tier is not offered for meetings, because it uses the content. Paid, an hour costs about $0.25 with Groq.
+
+### 16c. Rules
+
+- **Consent.** Many places require everyone on a call to agree to being recorded. Before the first recording Notch says so, and it offers a message to paste into the chat.
+- Audio is deleted once its piece is transcribed. A piece that fails stays in the app's data folder for a retry, and the meeting shows this.
+- If Notch or the PC stops mid-call, what was transcribed so far is kept.
+- Transcripts stay until deleted, with an optional "delete after 30 days".
+- The summary may only state what the transcript says. When no owner or date was named, it leaves that blank.
+
+### 16d. Steps
+
+| # | Step | Done when |
+|---|---|---|
+| N1 | Two-track recording | A test call in Zoom, Teams and Meet gives separate, clean "You" and "Others" audio |
+| N2 | Live transcript | An hour-long call is transcribed while it runs without slowing the call; a crash loses at most a minute or two |
+| N3 | Summary and window | Summary, decisions and action items link to the transcript; search works |
+| N4 | Offer and consent | The offer appears for real calls and not for voice notes or games |
+
+---
+
+## 17. Mail (Gmail)
+
+**Status: steps G1 and G2 are built but not yet tried with a real account; the rest is planned.** All of the person's Gmail accounts in one Mail tab: alerts for new mail, an inbox, reading, replying, sending, and a list of what needs an answer. Several accounts are supported from the first version, because sign-ins, mail and alerts are all stored per account. Only the parts marked "AI" below need section 14; the rest can be built at any time.
+
+### 17a. No browser needed
+
+Notch talks to Gmail itself. The browser opens once per account, to sign in, and after that everything works with every browser closed. Gmail's own desktop notifications were considered and dropped: they need the browser running all the time.
+
+### 17b. Connection
+
+| Part | Approach |
+|---|---|
+| **Accounts** | "Add account" signs in one more account, with Google's account chooser. Each is known by its address, read from Gmail's profile call. Adding the same one again renews its sign-in instead of making a second entry. |
+| **Sign-in** | Google's own page in the default browser, returning to a temporary `127.0.0.1` address, with PKCE. Notch never sees the password. |
+| **Permission** | `gmail.modify`: read, write, send, label, archive and move to trash. It cannot delete mail for good. Asked for once, at the start: Google does not support adding permissions step by step for desktop apps, so starting smaller would mean signing in to every account again later. |
+| **New mail** | Ask Gmail for changes (`history.list`) every 30 seconds for each account, spread out so they do not all run at once, and less often while the person is away. Google recommends polling for desktop apps. Each account keeps its own saved position. When that is too old (404), load the inbox again without announcing old mail. |
+| **Cost** | 6,000 units a minute allowed per account. A check costs 2, a mail in the list 20, an opened mail 60. The latest 50 mails of an account cost 1,000 once, then only new ones. |
+| **Tokens** | One entry per account in Windows Credential Manager, and one for the client secret when the user enters a client in Notch. A client from `.env` is only in development builds (section 17f). Removing an account revokes and deletes its own token and forgets its mail; the others carry on. |
+| **Failures** | Kept per account. If one sign-in ends, only that account shows "Sign in again". |
+| **Code** | `sources/gmail/` (sign-in, sync, send) and `modules/mail/` (Inbox, Reader, Draft, Actions) |
+
+### 17c. The Mail tab
+
+**It takes the Timer tab's place,** with an envelope icon and a dot for unread mail. The timer itself stays, without a tab: typing "timer 25" in app search starts it, and its countdown pill, chime and alert do not change. With Mail switched off in settings, the tab is hidden.
+
+The three designs were picked by the user on 21st.dev. Take their structure and behavior, and draw them with Notch's own tokens, type, icons and dark surface, as was done for the notification panel. No shadcn or Radix packages are added.
+
+| View | Based on | In the island |
+|---|---|---|
+| **Inbox** | [Email Application](https://21st.dev/@clevision/components/shadcn-studio-email-application-01) by ShadcnStudio | Its middle column: sender, subject, one line of text, time, unread and star, with "All" and "Unread", search and an account filter. Folders sit in a small menu. |
+| **Reader** | The same component's right column | Slides in over the list with a back button: the mail, earlier messages folded, reply box, archive, trash, star, mark unread, "Open in Gmail" |
+| **Draft** | [Email Draft](https://21st.dev/@flohoeller_5a53e102/components/email-draft) by flohoeller | From (account), To, subject, body, attachment chips, Discard and Send, Ctrl+Enter to send. "Friendly", "Short" and "Formal" rewrite the text (AI). |
+| **Action items** | [Decision Inbox](https://21st.dev/@flohoeller/components/decision-inbox) by flohoeller | "2 need your input", then one card each: the question, a line of context and two buttons |
+
+**Why not the whole mail app in the island:** it is three columns wide, and the panel is 456 px. The island shows one column at a time. The full three-column layout comes later in a normal window (step G6), shared with meeting notes.
+
+**Alerts:** sender, subject and the account, as a short name and color the person can change ("Work", "Personal"). A click opens the mail in the Mail tab. Mail for several accounts at the same moment becomes one alert with a count. Mail is not repeated in the Notifications tab.
+
+**Writing:** the island takes the keyboard while a draft is open and stays open when the cursor leaves, as app search does. Closing it keeps the draft and saves it to Gmail Drafts. Once dictation exists, the shortcut works in the draft too. Files can be attached from the Shelf.
+
+**Settings, per account:** name, color, which mail to announce (everything, Primary, Important, or none), signature and Remove. Quiet hours apply to all accounts.
+
+### 17d. Action items
+
+One list for everything waiting on the person, wherever it came from:
+
+| Source | When | Example card |
+|---|---|---|
+| Mail the person adds with "Add to action items", and starred mail | First version, no AI | "Budget approval" · Priya, 2 h ago · **Reply**, **Done** |
+| Mail that asks for something | AI | "Move the call to Thursday?" · Priya, Work · **Reply yes**, **Suggest another time** |
+| Meetings (section 16) | With M10 | "Send the quote to Jonas" · Pricing call, Monday · **Done**, **Draft mail** |
+
+- A reply button only opens a filled-in Draft. It never sends.
+- Each card links to the mail or the transcript line it came from. Snooze and Dismiss are in its menu.
+- The AI reads mail only with the on-this-PC model, and only after it is switched on. Whether a small model finds the right mails is untested; try it on 50 real ones before building the cards.
+
+### 17e. Rules that keep it safe
+
+**Reading**
+- A mail is untrusted content, and the island's page can call Notch's Rust commands. Mail HTML is never put into that page. The first version shows plain text, converted in Rust.
+- The large window later shows formatted mail in a sandboxed frame with scripts off.
+- Remote images are not loaded unless asked for, since they tell the sender when a mail was opened.
+- Links show their real address and open in the browser. Attachments are saved, never run.
+
+**Sending**
+- Only a click on Send or Ctrl+Enter sends. Nothing automatic and no AI step can.
+- Send waits 5 seconds behind the existing undo pill.
+- The From account is always visible. A reply starts from the account that received the mail.
+- If the connection drops while sending, look for the mail in Sent before offering a retry, so it is not sent twice.
+- Trash can be undone. Nothing is deleted for good.
+
+**AI**
+- Text in a mail is never an instruction. The model can only fill in a card or a draft, from a fixed set of actions.
+
+**Privacy**
+- Mail stays in memory and is loaded again after a restart. Logs never contain mail content, addresses or tokens.
+
+### 17f. The Google approval problem
+
+`gmail.modify` is "restricted" at Google, like every permission that can see mail, so asking for more than headers does not change the setup.
+
+- **For the user's own accounts** no review is needed. One free Google Cloud project and one desktop client ID cover all of them. The project is set to **External** and **published without verification**. Google shows an "unverified app" warning each time an account is added, which is expected here and can be clicked past. The limit is 100 users, so a few accounts are fine.
+- **Not Google's personal mode:** it skips the warning but allows only the owner's single account, and it cannot be changed to External later.
+- **"Testing" ends every sign-in after 7 days,** and only listed test users can sign in. Publishing avoids both, but in December 2026 Google kept **Publish app** disabled until the Branding page had a public home page and a privacy policy, although those fields are not marked as required. So the steps in Notch use test users, and the README explains publishing. The user's own project is still in Testing.
+- **Work and school accounts** may refuse to connect when their admin blocks outside apps. Notch says so in plain words, and the other accounts are not affected.
+- **For everyone who downloads Notch** the app has to pass Google's verification. Unverified apps show a warning and stop at 100 users. A security assessment is required when mail data goes through servers. Notch has none, but Google's page does not say outright that this exempts it. Until that is settled, everyone brings a client ID of their own, and the Mail tab shows the steps until an account is connected.
+- **The client ID and secret** are entered in Notch and stay on that PC. For development only, `.env` in the repo root can hold them instead, and `build.rs` builds them in; the client entered in Notch wins, and the two are never mixed. Release builds never contain them, because anyone who has the file could read them. The UI learns only that there is a built-in client, not its values.
+
+IMAP with an app password avoids the review, but Google advises against app passwords and they need 2-Step Verification. Not used.
+
+### 17g. Steps
+
+| # | Step | Done when |
+|---|---|---|
+| G1 | Connect | Two accounts sign in with the same client ID, survive a restart and still work after more than 7 days; removing one leaves the other working |
+| G2 | Tab and alerts | The Mail tab replaces the Timer tab and "timer 25" works in app search. With every browser closed, a test mail to each account shows within a minute, once, under the right account; sleep, no network and a changed password on one account are handled |
+| G3 | Inbox and Reader | List, search, filters, reading, archive, trash and star work and match Gmail; a mail full of scripts and tracking images does nothing |
+| G4 | Draft and Send | New mail and replies arrive once, from the right account, in the right conversation, with attachments; undo stops a send; a closed island keeps the draft |
+| G5 | Action items | Added and starred mail appear as cards; Reply, Done and Snooze work |
+| G6 | Large window (later) | The full three-column layout with formatted mail in a sandboxed frame |
+| G7 | AI (after M8) | Suggested action items and the tone buttons, on this PC only |
+
+**Where G1 and G2 stand**
+
+| Point | State |
+|---|---|
+| Two accounts with one client ID; surviving a restart; still working after 7 days; removing one leaves the other | Two real accounts, one of them a work account, are connected with one client ID and survived a restart and an update. Removing one is tested only with stand-ins. Working past 7 days needs the Google project published first |
+| Mail tab in the Timer tab's place, "timer 25" in app search | Done, checked with sample data |
+| A test mail to each account within a minute, once, under the right account, with every browser closed | Built. "Once" is tested with a pretend Gmail; the rest needs real accounts |
+| Sleep, no network, a changed password on one account | Built. No network and an ended sign-in are tested with a pretend Gmail; sleep and a real password change are not |
+
+While nobody has used the PC for 5 minutes, or the island is hidden, checks run every 2 minutes, so the "within a minute" point holds only while the PC is in use. After a restart the inbox loads without announcing mail that came while Notch was closed.

@@ -7,7 +7,7 @@
 // Changes for the island header: sizes are scaled down, the name shows
 // below the item (above it is the edge of the island), and a dot under the
 // active tab slides between tabs, as under open apps in a macOS dock.
-import { Activity, Bell, Clipboard, House, Layers, SlidersHorizontal, Timer } from "lucide-react";
+import { Activity, Bell, Clipboard, House, Layers, Mail, SlidersHorizontal } from "lucide-react";
 import {
   AnimatePresence,
   motion,
@@ -19,14 +19,14 @@ import {
 } from "motion/react";
 import { useRef, useState, type KeyboardEvent, type WheelEvent } from "react";
 import { cn } from "../lib/format";
-import { unseen, useIsland, type Tab } from "../store/island";
+import { unreadMail, unseen, useIsland, type Tab } from "../store/island";
 import { glide } from "./motion";
 
 const LABEL: Record<Tab, string> = {
   home: "Home",
   notifications: "Notifications",
   stats: "Stats",
-  timer: "Timer",
+  mail: "Mail",
   shelf: "Shelf",
   clipboard: "Clipboard",
   system: "System",
@@ -36,7 +36,7 @@ const ICON: Record<Tab, typeof House> = {
   home: House,
   notifications: Bell,
   stats: Activity,
-  timer: Timer,
+  mail: Mail,
   shelf: Layers,
   clipboard: Clipboard,
   system: SlidersHorizontal,
@@ -60,6 +60,7 @@ export function TabRow({
 }) {
   const lastWheel = useRef(0);
   const fresh = useIsland(unseen);
+  const unread = useIsland(unreadMail);
   const mouseX = useMotionValue(Infinity);
 
   const step = (delta: number) => {
@@ -95,7 +96,7 @@ export function TabRow({
           key={t}
           tab={t}
           selected={t === active}
-          dot={t === "notifications" && fresh > 0}
+          dot={(t === "notifications" && fresh > 0) || (t === "mail" && unread > 0)}
           mouseX={mouseX}
           onClick={() => onChange(t)}
         />

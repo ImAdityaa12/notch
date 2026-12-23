@@ -34,6 +34,7 @@ pub fn run() {
             let _ = app.emit("island://settings", ());
         }))
         .manage(bus::Snapshot::default())
+        .manage(sources::gmail::Hub::default())
         .invoke_handler(tauri::generate_handler![
             bus::snapshot,
             island::set_hit_rect,
@@ -70,6 +71,14 @@ pub fn run() {
             sources::storage::storage_clean_system,
             sources::storage::storage_stop,
             sources::storage::storage_recheck,
+            sources::gmail::mail_set_client,
+            sources::gmail::mail_sign_in,
+            sources::gmail::mail_sign_in_cancel,
+            sources::gmail::mail_account_set,
+            sources::gmail::mail_remove,
+            sources::gmail::mail_check,
+            sources::gmail::mail_open,
+            sources::gmail::mail_help,
         ])
         .setup(|app| {
             settings::setup(app.handle());

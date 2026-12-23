@@ -26,6 +26,7 @@ const MODULES: [keyof Modules, string][] = [
   ["devices", "Devices"],
   ["privacy", "Mic and camera"],
   ["storage", "Storage"],
+  ["mail", "Mail"],
 ];
 
 export function SettingsPanel() {
@@ -118,6 +119,13 @@ export function SettingsPanel() {
             checked={settings.cleanup.weekly}
             onChange={(v) => commands.setCleanupWeekly(v)}
           />
+        </Row>
+      )}
+      {modules.mail && (
+        <Row label="Mail accounts">
+          <Chip selected={false} onClick={() => useIsland.getState().set({ panel: "mail" })}>
+            {settings.mail.accounts.length ? `${settings.mail.accounts.length} connected` : "Set up"}
+          </Chip>
         </Row>
       )}
       <Row label="Start with Windows">

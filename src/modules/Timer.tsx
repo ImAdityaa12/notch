@@ -1,11 +1,9 @@
-import { Timer as TimerIcon } from "lucide-react";
+// The timer has no tab: typing "timer 25" in app search starts it
+// (lib/timerCommand.ts), and it shows as a pill until it ends.
 import { useEffect } from "react";
-import { Button, Chip, icon } from "../island/ui";
-import { countdown, timeOfDay } from "../lib/format";
+import { countdown } from "../lib/format";
 import { useNow } from "../lib/hooks";
 import { useIsland, type Timer } from "../store/island";
-
-const PRESETS = [5, 15, 25, 50];
 
 function remaining(t: Timer, now: number) {
   return t.endsAt ? Math.max(0, t.endsAt - now) : t.remainingMs;
@@ -91,63 +89,6 @@ export function TimerCompact() {
     <div className="flex h-full items-center justify-between px-3">
       <TimerRing size={16} stroke={2} />
       <span className="font-mono text-14 text-fg tabular">{countdown(remaining(timer, now))}</span>
-    </div>
-  );
-}
-
-export function TimerPanel() {
-  const timer = useIsland((s) => s.timer);
-  const { timerStart, timerPause, timerReset, timerPreset } = useIsland.getState();
-  const now = useNow(250, !!timer.endsAt);
-  const running = timer.endsAt !== null;
-  const paused = !running && timer.remainingMs < timer.durationMs;
-  const minutes = Math.round(timer.durationMs / 60_000);
-
-  const caption = running
-    ? `Ends at ${timeOfDay(new Date(timer.endsAt!))}`
-    : paused
-      ? "Paused"
-      : `${minutes} min timer`;
-
-  return (
-    <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="grid size-14 place-items-center rounded-xl bg-raised">
-            {running || paused ? (
-              <TimerRing size={32} stroke={3} />
-            ) : (
-              <TimerIcon {...icon} className="text-fg-2" />
-            )}
-          </div>
-          <div>
-            <div className="font-mono text-32 font-medium text-fg tabular">
-              {countdown(remaining(timer, now))}
-            </div>
-            <div className="mt-1 text-12 text-fg-muted">{caption}</div>
-          </div>
-        </div>
-        <div className="flex gap-2">
-          <Button onClick={timerReset} disabled={!running && !paused}>
-            Reset
-          </Button>
-          <Button variant="primary" onClick={running ? timerPause : timerStart}>
-            {running ? "Pause" : paused ? "Resume" : "Start"}
-          </Button>
-        </div>
-      </div>
-      <div className="flex gap-1">
-        {PRESETS.map((m) => (
-          <Chip
-            key={m}
-            selected={minutes === m}
-            disabled={running}
-            onClick={() => timerPreset(m)}
-          >
-            {m} min
-          </Chip>
-        ))}
-      </div>
     </div>
   );
 }

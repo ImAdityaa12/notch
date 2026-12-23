@@ -1,7 +1,7 @@
 // Browser-only preview data, so the design can be checked without the app.
 // Open http://localhost:1420/?view=media. The views are listed in VIEWS.
 import { commands } from "./bridge";
-import { useIsland, type Clip, type Media, type ShelfItem, type Storage } from "../store/island";
+import { useIsland, type Clip, type Mail, type MailAccount, type MailState, type Media, type ShelfItem, type Storage } from "../store/island";
 
 export const VIEWS = [
   "idle",
@@ -14,7 +14,7 @@ export const VIEWS = [
   "notifications",
   "stats",
   "system",
-  "timer-panel",
+  "palette-timer",
   "timer",
   "split",
   "shelf",
@@ -37,6 +37,16 @@ export const VIEWS = [
   "cleaning",
   "storage-low",
   "storage-freed",
+  "mail",
+  "mail-trouble",
+  "mail-empty",
+  "mail-setup",
+  "mail-connect",
+  "mail-built-in",
+  "mail-add",
+  "mail-accounts",
+  "mail-new",
+  "mail-several",
 ] as const;
 
 const GB = 1024 ** 3;
@@ -112,6 +122,38 @@ const clips: Clip[] = [
   { id: 1, kind: "text", text: "Low Tide Collective — Night Ferry", thumb: null, width: 0, height: 0, atMs: now - 26 * 3600_000 },
 ];
 
+const mailAccounts: MailAccount[] = [
+  { email: "sam.reyes@example.com", name: "Personal", color: "sky", announce: "primary" },
+  { email: "sam@lowtide.example", name: "Work", color: "amber", announce: "all" },
+  { email: "bookings@lowtide.example", name: "Bookings", color: "violet", announce: "important" },
+];
+const mailItem = (id: number, account: number, minutes: number, unread: boolean, from: string, subject: string): Mail => ({
+  id: id.toString(16),
+  account: mailAccounts[account].email,
+  from,
+  address: `${from.toLowerCase().replace(/[^a-z]+/g, ".")}@example.com`,
+  subject,
+  atMs: now - minutes * 60_000,
+  unread,
+});
+const mail: MailState = {
+  status: Object.fromEntries(mailAccounts.map((a) => [a.email, "ok" as const])),
+  hasSecret: true,
+  builtIn: false,
+  signIn: { waiting: false, error: null },
+  mails: [
+    mailItem(1, 1, 0, true, "Priya Shah", "Budget approval for the spring tour"),
+    mailItem(2, 0, 7, true, "Mira Okafor", "Photos from Sunday"),
+    mailItem(3, 2, 42, true, "Harbour Hall", "Is 14 March still free? We would need the full backline and an early load-in"),
+    mailItem(4, 1, 95, false, "Jonas Weber", "Re: Stems for Night Ferry"),
+    // Markup in a mail is only text.
+    mailItem(5, 0, 180, false, "<b>Prize</b> team", "<img src=x onerror=alert(1)> You won"),
+    mailItem(6, 1, 60 * 6, false, "GitHub", "[notch] Release 0.1.9 is out"),
+    mailItem(7, 0, 60 * 26, false, "no-reply@trains.example", ""),
+    mailItem(8, 2, 60 * 50, false, "Festival Office", "Contract, signed copy attached"),
+  ],
+};
+
 export function seedDemo() {
   const view = new URLSearchParams(location.search).get("view") ?? "idle";
   const s = useIsland.getState();
@@ -129,6 +171,11 @@ export function seedDemo() {
     devices: [{ id: "bt1", name: "Pixel Buds Pro", battery: 80 }],
     notificationAccess: "allowed",
     storage,
+    mail,
+    settings: {
+      ...s.settings,
+      mail: { ...s.settings.mail, clientId: "1234-demo.apps.googleusercontent.com", accounts: mailAccounts },
+    },
     apps: [
       { id: "chrome", name: "Google Chrome" },
       { id: "spotify", name: "Spotify" },
@@ -194,9 +241,46 @@ export function seedDemo() {
     case "system":
       s.set({ open: true, tab: "system", media: paused, privacy: { mic: ["Zoom"], camera: ["Zoom"] } });
       break;
-    case "timer-panel":
-      s.set({ open: true, tab: "timer", media: paused });
-      s.timerStart();
+    case "palette-timer":
+      s.set({ palette: true, media: paused });
+      setTimeout(() => demoType("timer 25"), 300);
+      break;
+    case "mail":
+      s.set({ open: true, tab: "mail", media: paused });
+      break;
+    case "mail-trouble":
+      s.set({
+        open: true,
+        tab: "mail",
+        media: paused,
+        mail: { ...mail, status: { ...mail.status, [mailAccounts[1].email]: "signin", [mailAccounts[2].email]: "offline" } },
+      });
+      break;
+    case "mail-empty":
+    case "mail-setup":
+    case "mail-connect":
+    case "mail-built-in":
+    case "mail-add": {
+      const settings = useIsland.getState().settings;
+      s.set({
+        open: true,
+        tab: "mail",
+        panel: view === "mail-empty" || view === "mail-connect" ? "tabs" : "mail",
+        media: paused,
+        mail: { ...mail, mails: [], status: {}, hasSecret: view === "mail-add", builtIn: view === "mail-built-in", signIn: { waiting: view === "mail-add", error: null } },
+        settings: { ...settings, mail: { ...settings.mail, accounts: [], clientId: view === "mail-add" || view === "mail-connect" ? settings.mail.clientId : "" } },
+      });
+      break;
+    }
+    case "mail-accounts":
+      s.set({ open: true, tab: "mail", panel: "mail", media: paused });
+      commands.mailQuiet({ on: true });
+      break;
+    case "mail-new":
+      s.raise({ kind: "mail", mails: mail.mails.slice(0, 1) }, 1e9);
+      break;
+    case "mail-several":
+      s.raise({ kind: "mail", mails: mail.mails.slice(0, 3) }, 1e9);
       break;
     case "timer":
       s.set({ media: paused });
@@ -274,6 +358,14 @@ export function seedDemo() {
       s.raise({ kind: "storage-freed", freed: 12.4 * GB, skipped: [{ name: "Edge cache", reason: "Edge was open" }] }, 1e9);
       break;
   }
+}
+
+/** Type into the search box, as a person would. */
+function demoType(text: string) {
+  const input = document.querySelector<HTMLInputElement>("input[role=combobox]");
+  if (!input) return;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
 /** A soft two-tone square standing in for album art. */

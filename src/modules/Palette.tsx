@@ -1,7 +1,8 @@
 // App search: Ctrl+K (or the shortcut chosen in settings) turns the island
 // into a search box over every app in the Start menu. Enter brings the app
 // up the way the dock does: its window when one is open, else it starts.
-// Ctrl+Enter starts a new copy.
+// Ctrl+Enter starts a new copy. Typing "timer 25" starts the timer
+// (lib/timerCommand.ts).
 //
 // Structure and keyboard after aloksivastava1025's Pixel Perfect Command
 // Palette (https://21st.dev/@aloksivastava1025/components/pixel-perfect-command-palette):
@@ -13,7 +14,7 @@
 // after vovalopuh13's Command Palette
 // (https://21st.dev/@vovalopuh13/components/command-palette), which tilts
 // toward the cursor.
-import { ArrowDown, ArrowUp, CornerDownLeft, Search, SearchX, X } from "lucide-react";
+import { ArrowDown, ArrowUp, CornerDownLeft, Pause, Play, Search, SearchX, Square, Timer as TimerIcon, X } from "lucide-react";
 import {
   AnimatePresence,
   motion,
@@ -37,6 +38,7 @@ import { commands, loadAppIcons, watchRunning } from "../lib/bridge";
 import { cn } from "../lib/format";
 import { useFittedIcon } from "../lib/iconFit";
 import { match } from "../lib/match";
+import { timerRows, type TimerCommand } from "../lib/timerCommand";
 import { useIsland, type AppEntry } from "../store/island";
 import { AppIcon } from "./Apps";
 
@@ -70,8 +72,34 @@ function remember(id: string) {
 
 /* ---------- Rows and groups ---------- */
 
-type Row = { app: AppEntry; hits: number[] };
+/** An app, or a timer command dressed as one. */
+type Row = { app: AppEntry; hits: number[]; timer?: TimerCommand };
 type Group = { name: string; rows: Row[] };
+
+/** The apps with the timer commands for what was typed, if any. */
+function useRows(apps: AppEntry[], query: string, running: Set<string>, recent: string[]): Group[] {
+  const groups = useGroups(apps, query, running, recent);
+  const on = useIsland((s) => s.settings.modules.timer);
+  const timer = useIsland((s) => s.timer);
+  return useMemo(() => {
+    const { rows, first } = on ? timerRows(query, timer) : { rows: [], first: false };
+    if (!rows.length) return groups;
+    const group = { name: "Timer", rows: rows.map((r) => ({ app: { id: r.id, name: r.name }, hits: [], timer: r.command })) };
+    return first ? [group, ...groups] : [...groups, group];
+  }, [groups, on, timer, query]);
+}
+
+function runTimer(c: TimerCommand) {
+  const s = useIsland.getState();
+  commands.paletteTimer(() => {
+    if (c.kind === "start") s.timerRun(c.ms);
+    else if (c.kind === "pause") s.timerPause();
+    else if (c.kind === "resume") s.timerStart();
+    else s.timerReset();
+  });
+}
+
+const TIMER_ICON = { start: TimerIcon, pause: Pause, resume: Play, stop: Square };
 
 function useGroups(apps: AppEntry[], query: string, running: Set<string>, recent: string[]): Group[] {
   return useMemo(() => {
@@ -193,7 +221,7 @@ export function Palette({ onHeight }: { onHeight: (h: number) => void }) {
   const ids = useMemo(() => apps.map((a) => a.id), [apps]);
   useEffect(() => watchRunning(ids, (r) => setRunning(new Set(r))), [ids]);
 
-  const groups = useGroups(apps, query, running, recent);
+  const groups = useRows(apps, query, running, recent);
   const flat = useMemo(() => groups.flatMap((g) => g.rows), [groups]);
   const act = Math.min(active, Math.max(0, flat.length - 1));
   const cur = flat[act];
@@ -205,7 +233,7 @@ export function Palette({ onHeight }: { onHeight: (h: number) => void }) {
   }, [query]);
 
   // Icons for the rows on screen, in one request.
-  const shownIds = flat.slice(0, limit).map((r) => r.app.id).join("|");
+  const shownIds = flat.slice(0, limit).filter((r) => !r.timer).map((r) => r.app.id).join("|");
   useEffect(() => {
     if (shownIds) loadAppIcons(shownIds.split("|"));
   }, [shownIds]);
@@ -222,6 +250,7 @@ export function Palette({ onHeight }: { onHeight: (h: number) => void }) {
 
   const run = (row: Row | undefined, fresh: boolean) => {
     if (!row) return;
+    if (row.timer) return runTimer(row.timer);
     remember(row.app.id);
     commands.paletteRun(row.app, fresh, running.has(row.app.id));
   };
@@ -382,7 +411,11 @@ export function Palette({ onHeight }: { onHeight: (h: number) => void }) {
                           />
                         )}
                         <span className="relative">
-                          <AppIcon id={r.app.id} name={r.app.name} size={20} />
+                          {r.timer ? (
+                            <TimerGlyph command={r.timer} />
+                          ) : (
+                            <AppIcon id={r.app.id} name={r.app.name} size={20} />
+                          )}
                         </span>
                         <span className="relative min-w-0 flex-1 truncate">
                           <Highlight text={r.app.name} hits={r.hits} on={on} />
@@ -402,7 +435,7 @@ export function Palette({ onHeight }: { onHeight: (h: number) => void }) {
             })
           )}
         </motion.div>
-        {cur && <Preview app={cur.app} running={running.has(cur.app.id)} reduced={reduced} />}
+        {cur && <Preview app={cur.app} timer={cur.timer} running={running.has(cur.app.id)} reduced={reduced} />}
       </div>
 
       <div className="flex h-9 items-center justify-between border-t border-hairline px-4 text-12 text-fg-muted">
@@ -443,9 +476,29 @@ function count(n: number, word: string) {
 
 const TILT = { stiffness: 140, damping: 16 };
 
+/** A timer command's icon, in the room an app icon takes. */
+function TimerGlyph({ command, large = false }: { command: TimerCommand; large?: boolean }) {
+  const Glyph = TIMER_ICON[command.kind];
+  return (
+    <span className={cn("grid place-items-center text-fg-2", large ? "size-11" : "size-5")}>
+      <Glyph size={large ? 32 : 16} strokeWidth={large ? 1.25 : 1.5} />
+    </span>
+  );
+}
+
 /** The chosen app, large, with what Enter will do. The tile leans toward
  *  the cursor while it is over the pane. */
-function Preview({ app, running, reduced }: { app: AppEntry; running: boolean; reduced: boolean }) {
+function Preview({
+  app,
+  timer,
+  running,
+  reduced,
+}: {
+  app: AppEntry;
+  timer?: TimerCommand;
+  running: boolean;
+  reduced: boolean;
+}) {
   const tx = useMotionValue(0.5);
   const ty = useMotionValue(0.5);
   const rotateX = useSpring(useTransform(ty, [0, 1], [7, -7]), TILT);
@@ -480,20 +533,20 @@ function Preview({ app, running, reduced }: { app: AppEntry; running: boolean; r
             className="grid h-[92px] place-items-center rounded-[14px] bg-raised shadow-[inset_0_0_0_1px_var(--color-hairline),inset_0_1px_0_rgb(255_255_255/0.06)]"
           >
             <span style={reduced ? undefined : { transform: "translateZ(24px)" }}>
-              <BigIcon id={app.id} name={app.name} />
+              {timer ? <TimerGlyph command={timer} large /> : <BigIcon id={app.id} name={app.name} />}
             </span>
           </motion.div>
           <p className="mt-3 line-clamp-2 text-14 text-fg">{app.name}</p>
           <p className="mt-0.5 flex items-center gap-1.5 text-12 text-fg-muted">
             {running && <span aria-hidden className="size-1.5 rounded-full bg-fg-2" />}
-            {running ? "Open" : "Not open"} · {kind}
+            {timer ? "Counts down in the island" : `${running ? "Open" : "Not open"} · ${kind}`}
           </p>
           <div className="mt-3 flex flex-col gap-1.5 text-12 text-fg-2">
             <span className="flex items-center gap-1.5">
               <Keycap>
                 <CornerDownLeft size={12} strokeWidth={1.75} />
               </Keycap>
-              {running ? "Switch to it" : "Open"}
+              {timer ? { start: "Start", pause: "Pause", resume: "Resume", stop: "Stop" }[timer.kind] : running ? "Switch to it" : "Open"}
             </span>
             {running && (
               <span className="flex items-center gap-1.5">

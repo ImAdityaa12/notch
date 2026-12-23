@@ -6,12 +6,13 @@ import { useNow } from "../lib/hooks";
 import { CleanupPanel } from "../modules/Cleanup";
 import { ClipboardPanel } from "../modules/Clipboard";
 import { HomePanel } from "../modules/Home";
+import { MailAccounts } from "../modules/mail/Accounts";
+import { InboxPanel } from "../modules/mail/Inbox";
 import { NotificationsPanel } from "../modules/Notifications";
 import { StatsPanel } from "../modules/Stats";
 import { SettingsPanel } from "../modules/Settings";
 import { ShelfPanel } from "../modules/Shelf";
 import { SystemPanel } from "../modules/System";
-import { TimerPanel } from "../modules/Timer";
 import { commands } from "../lib/bridge";
 import { availableTabs, THEMES, useIsland, type Tab } from "../store/island";
 import { slide } from "./motion";
@@ -22,11 +23,13 @@ const PANELS: Record<Tab, ComponentType> = {
   home: HomePanel,
   notifications: NotificationsPanel,
   stats: StatsPanel,
-  timer: TimerPanel,
+  mail: InboxPanel,
   shelf: ShelfPanel,
   clipboard: ClipboardPanel,
   system: SystemPanel,
 };
+
+const PANEL_TITLE = { settings: "Settings", cleanup: "Storage", mail: "Mail accounts" };
 
 /** The open panel. Reports its height so the island can grow to fit, which
  *  makes the height change between tabs animate instead of snap. */
@@ -75,7 +78,7 @@ export function Expanded({ onHeight }: { onHeight: (h: number) => void }) {
             <IconButton label="Back" className="size-7" onClick={toggleSettings}>
               <ChevronLeft {...icon} />
             </IconButton>
-            <span className="text-13 text-fg">{panel === "settings" ? "Settings" : "Storage"}</span>
+            <span className="text-13 text-fg">{PANEL_TITLE[panel]}</span>
           </div>
         ) : (
           <TabRow tabs={tabs} active={current} onChange={go} />
@@ -103,7 +106,15 @@ export function Expanded({ onHeight }: { onHeight: (h: number) => void }) {
             animate="center"
             exit="exit"
           >
-            {panel === "settings" ? <SettingsPanel /> : panel === "cleanup" ? <CleanupPanel /> : <Panel />}
+            {panel === "settings" ? (
+              <SettingsPanel />
+            ) : panel === "cleanup" ? (
+              <CleanupPanel />
+            ) : panel === "mail" ? (
+              <MailAccounts />
+            ) : (
+              <Panel />
+            )}
           </motion.div>
         </AnimatePresence>
       </div>

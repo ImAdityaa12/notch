@@ -2,7 +2,12 @@
 //! through `enabled`, so a module that is switched off stops collecting data
 //! (clipboard history most of all), not just stops showing it.
 
-use std::{collections::BTreeMap, fs, path::PathBuf, sync::RwLock};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::PathBuf,
+    sync::{Mutex, RwLock},
+};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -24,6 +29,8 @@ pub struct Modules {
     /// Storage cleanup: the System tab row, the low-space alert and the
     /// weekly clean.
     pub storage: bool,
+    /// Gmail accounts: the Mail tab and new mail alerts.
+    pub mail: bool,
 }
 
 impl Default for Modules {
@@ -38,6 +45,7 @@ impl Default for Modules {
             devices: true,
             privacy: true,
             storage: true,
+            mail: true,
         }
     }
 }
@@ -69,6 +77,8 @@ pub struct Settings {
     pub position: Option<Position>,
     /// Storage cleanup choices (PLAN.md section 13d).
     pub cleanup: Cleanup,
+    /// Gmail accounts and their choices (PLAN.md section 17).
+    pub mail: Mail,
 }
 
 /// What the person chose for each cleanup rule, and the weekly schedule.
@@ -82,6 +92,44 @@ pub struct Cleanup {
     pub weekly: bool,
     /// When the last automatic clean ran, in ms since the epoch.
     pub last_auto: Option<u64>,
+}
+
+/// Mail settings. Sign-ins are not here: they are in Windows Credential
+/// Manager, and this struct is sent to the UI.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Mail {
+    /// The user's own Google client ID. Empty: the built-in one, if any.
+    pub client_id: String,
+    pub accounts: Vec<MailAccount>,
+    pub quiet: Quiet,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MailAccount {
+    pub email: String,
+    /// A short name for alerts and the list ("Work").
+    pub name: String,
+    /// One of `sources::gmail::COLORS`.
+    pub color: String,
+    /// Which new mail to announce: "all", "primary", "important" or "none".
+    pub announce: String,
+}
+
+/// Hours without mail alerts, as local "HH:MM". May run past midnight.
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Quiet {
+    pub on: bool,
+    pub from: String,
+    pub to: String,
+}
+
+impl Default for Quiet {
+    fn default() -> Self {
+        Self { on: false, from: "22:00".into(), to: "07:00".into() }
+    }
 }
 
 /// The island's place on a display, kept relative to that display so it
@@ -110,11 +158,16 @@ impl Default for Settings {
             palette_hotkey: "Ctrl+K".into(),
             position: None,
             cleanup: Cleanup::default(),
+            mail: Mail::default(),
         }
     }
 }
 
 pub struct SettingsState(RwLock<Settings>);
+
+/// Held from reading to saving, so two changes at once (a mail account
+/// signing in while a switch is flipped) do not undo each other.
+static CHANGING: Mutex<()> = Mutex::new(());
 
 fn path(app: &AppHandle) -> Option<PathBuf> {
     app.path().app_config_dir().ok().map(|d| d.join("settings.json"))
@@ -144,10 +197,14 @@ pub fn enabled(app: &AppHandle, pick: fn(&Modules) -> bool) -> bool {
 /// Merge a partial settings object from the UI, save and publish the result.
 #[tauri::command]
 pub fn set_settings(app: AppHandle, state: State<SettingsState>, patch: Value) -> Result<(), String> {
+    let changing = CHANGING.lock();
     let current = get(&app);
     let mut merged = serde_json::to_value(&current).map_err(|e| e.to_string())?;
     merge(&mut merged, patch);
     let mut next: Settings = serde_json::from_value(merged.clone()).map_err(|e| e.to_string())?;
+    // Accounts come and go only through signing in and removing.
+    next.mail.accounts = current.mail.accounts.clone();
+    next.mail.client_id = current.mail.client_id.clone();
     // `autostart` is skipped when reading, so take it from the merged value.
     next.autostart = merged["autostart"].as_bool().unwrap_or(current.autostart);
 
@@ -156,6 +213,7 @@ pub fn set_settings(app: AppHandle, state: State<SettingsState>, patch: Value) -
         next.autostart = autostart::enabled();
     }
     store(&app, &state, &next);
+    drop(changing);
     // Turning clipboard history off also forgets what it had recorded.
     if current.modules.clipboard && !next.modules.clipboard {
         crate::sources::clipboard::clear();
@@ -183,21 +241,25 @@ fn store(app: &AppHandle, state: &SettingsState, next: &Settings) {
     publish(app, "settings://state", next);
 }
 
+/// Change settings from Rust, then save and publish them if they differ.
+pub fn update(app: &AppHandle, change: impl FnOnce(&mut Settings)) {
+    let _changing = CHANGING.lock();
+    let current = get(app);
+    let mut next = current.clone();
+    change(&mut next);
+    if next != current {
+        store(app, &app.state::<SettingsState>(), &next);
+    }
+}
+
 /// Note when the automatic clean last ran.
 pub fn set_last_auto(app: &AppHandle, at: u64) {
-    let mut next = get(app);
-    next.cleanup.last_auto = Some(at);
-    store(app, &app.state::<SettingsState>(), &next);
+    update(app, |s| s.cleanup.last_auto = Some(at));
 }
 
 /// Remember where the island was dropped, or forget it (None).
 pub fn set_position(app: &AppHandle, position: Option<Position>) {
-    let mut next = get(app);
-    if next.position == position {
-        return;
-    }
-    next.position = position;
-    store(app, &app.state::<SettingsState>(), &next);
+    update(app, |s| s.position = position);
 }
 
 fn merge(base: &mut Value, patch: Value) {

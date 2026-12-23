@@ -9,10 +9,14 @@ import {
   type Clip,
   type Device,
   type Download,
+  type Mail,
+  type MailAccount,
+  type MailState,
   type Media,
   type Notice,
   type Power,
   type Privacy,
+  type QuietHours,
   type Settings,
   type ShelfItem,
   type ScreenFrame,
@@ -161,6 +165,50 @@ export const commands = {
     call("set_settings", { patch: { cleanup: { weekly } } });
   },
 
+  /* Mail (PLAN.md section 17). */
+  /** Save the Google client; no ID goes back to the built-in one. Resolves to
+   *  what is wrong with it, or null. */
+  mailSetClient: async (id: string, secret: string): Promise<string | null> => {
+    if (!inApp) return null;
+    return invoke("mail_set_client", { id, secret }).then(
+      () => null,
+      (e) => String(e),
+    );
+  },
+  /** Google's page opens in the browser: for a new account, or for `email`. */
+  mailSignIn: (email?: string) => call("mail_sign_in", { email }),
+  mailSignInCancel: () => call("mail_sign_in_cancel"),
+  mailAccountSet: (email: string, patch: Partial<Omit<MailAccount, "email">>) => {
+    const s = useIsland.getState();
+    const { mail } = s.settings;
+    const accounts = mail.accounts.map((a) => (a.email === email ? { ...a, ...patch } : a));
+    s.set({ settings: { ...s.settings, mail: { ...mail, accounts } } });
+    call("mail_account_set", { email, ...patch });
+  },
+  /** Resolves to "ok", "revoke" (removed here, but Google was not told) or
+   *  "failed". */
+  mailRemove: async (email: string): Promise<"ok" | "revoke" | "failed"> => {
+    if (!inApp) return "ok";
+    return invoke<boolean>("mail_remove", { email }).then(
+      (told) => (told ? "ok" : "revoke"),
+      () => "failed",
+    );
+  },
+  mailQuiet: (patch: Partial<QuietHours>) => {
+    const s = useIsland.getState();
+    const { mail } = s.settings;
+    s.set({ settings: { ...s.settings, mail: { ...mail, quiet: { ...mail.quiet, ...patch } } } });
+    call("set_settings", { patch: { mail: { quiet: patch } } });
+  },
+  mailCheck: () => call("mail_check"),
+  /** Open a mail in Gmail, in the browser. */
+  mailOpen: (m: Pick<Mail, "account" | "id">) => {
+    useIsland.getState().set({ open: false });
+    call("mail_open", { email: m.account, id: m.id });
+  },
+  mailHelp: (page: "project" | "api" | "consent" | "publish" | "client" | "permissions") =>
+    call("mail_help", { page }),
+
   /** Open app search. It takes the keyboard once it shows. */
   paletteOpen: () => {
     const s = useIsland.getState();
@@ -179,6 +227,12 @@ export const commands = {
     if (!s.palette) return;
     s.set(collapse ? { palette: false, open: false } : { palette: false });
     void commands.islandKeyboard(false, restore);
+  },
+  /** Start, pause or stop the timer from search. The island closes to the
+   *  countdown pill. */
+  paletteTimer: (run: () => void) => {
+    run();
+    commands.paletteClose(true, true);
   },
   /** Bring an app up from search: its window when it has one, else start
    *  it. `fresh` always starts a new copy. Focus goes to the app, not back. */
@@ -428,6 +482,7 @@ const handlers: Handlers = {
   "glass://wallpaper": (p) => store().set({ wallpaper: p as Wallpaper }),
   "glass://frame": (p) => store().set({ screenFrame: p as ScreenFrame }),
   "storage://state": (p) => store().set({ storage: p as Storage }),
+  "mail://state": (p) => store().set({ mail: p as MailState }),
   "storage://progress": (p) => store().set({ cleaning: p as CleanProgress }),
   "system://fullscreen": (p) => store().set({ fullscreen: p as boolean }),
   "system://away": (p) => store().set({ away: p as boolean }),
@@ -473,6 +528,14 @@ const events: Record<string, (payload: never) => void> = {
     if (store().settings.modules.storage) store().raise({ kind: "storage-low", percent: d.percent, free: d.free }, 8000);
   },
   "storage://done": (d: CleanDone) => finished(d),
+
+  // Mail that comes while a mail alert is up joins it.
+  "mail://new": (mails: Mail[]) => {
+    const s = store();
+    if (!s.settings.modules.mail) return;
+    const before = s.alert?.kind === "mail" ? s.alert.mails : [];
+    s.raise({ kind: "mail", mails: [...before, ...mails] }, 6000);
+  },
 
   "notifications://new": (n: Notice) =>
     store().raise(

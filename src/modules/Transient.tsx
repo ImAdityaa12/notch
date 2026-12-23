@@ -11,6 +11,7 @@ import {
   Download,
   HardDrive,
   Headphones,
+  Mail as MailIcon,
   Mic,
   TimerOff,
 } from "lucide-react";
@@ -20,7 +21,9 @@ import { commands, loadAppIcons } from "../lib/bridge";
 import { bytes, cn, duration } from "../lib/format";
 import { useFittedIcon } from "../lib/iconFit";
 import { noticeApps, useIsland } from "../store/island";
+import { timerLabel } from "../lib/timerCommand";
 import { AppIcon } from "./Apps";
+import { AccountDot, byAccount } from "./mail/account";
 import { BrightnessIcon, privacyLabel, VolumeIcon } from "./System";
 
 /** An app just brought up from app search, with its icon, for a moment. */
@@ -143,14 +146,16 @@ export function AlertView() {
   const power = useIsland((s) => s.power);
   const timer = useIsland((s) => s.timer);
   const devices = useIsland((s) => s.devices);
+  const accounts = useIsland((s) => s.settings.mail.accounts);
   const shelfOn = useIsland((s) => s.settings.modules.shelf);
   const { dismissAlert, timerStart, set } = useIsland.getState();
   if (!alert) return null;
 
   let tile: ReactNode;
   let title: string;
-  let detail: string;
+  let detail: ReactNode;
   let actions: ReactNode = null;
+  let onClick: (() => void) | null = null;
 
   /** A button inside the alert acts, then dismisses it. */
   const act = (fn: () => void) => (e: MouseEvent) => {
@@ -170,7 +175,7 @@ export function AlertView() {
     case "timer-done":
       tile = <TimerOff {...icon} className="text-fg-2" />;
       title = "Timer done";
-      detail = `${Math.round(timer.durationMs / 60_000)} min timer finished`;
+      detail = `${timerLabel(timer.durationMs)} timer finished`;
       actions = <Button onClick={act(timerStart)}>Again</Button>;
       break;
 
@@ -179,6 +184,42 @@ export function AlertView() {
       title = alert.title || alert.app;
       detail = alert.title ? [alert.app, alert.body].filter(Boolean).join(" · ") : alert.body;
       break;
+
+    case "mail": {
+      // Plain text from strangers: rendered as text nodes only.
+      const [first] = alert.mails;
+      const groups = byAccount(accounts, alert.mails);
+      const label = (
+        <span className="inline-flex max-w-full items-center gap-1.5 align-bottom">
+          {groups.map(({ account, mails }) => (
+            <span key={account.email} className="inline-flex min-w-0 shrink items-center gap-1.5">
+              <AccountDot color={account.color} />
+              <span className="truncate">
+                {account.name}
+                {alert.mails.length > 1 && groups.length > 1 && ` ${mails.length}`}
+              </span>
+            </span>
+          ))}
+        </span>
+      );
+      tile = <MailIcon {...icon} className="text-fg-2" />;
+      if (alert.mails.length === 1) {
+        title = first.from;
+        detail = (
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="max-w-[40%] shrink-0 truncate">{label}</span>
+            <span aria-hidden className="text-fg-muted">·</span>
+            <span className="min-w-0 flex-1 truncate">{first.subject || "No subject"}</span>
+          </span>
+        );
+        onClick = () => commands.mailOpen(first);
+      } else {
+        title = `${alert.mails.length} new mails`;
+        detail = label;
+        onClick = () => set({ open: true, panel: "tabs", tab: "mail", tabAsked: true });
+      }
+      break;
+    }
 
     case "download-done":
       tile = <Download {...icon} className="text-fg-2" />;
@@ -240,6 +281,7 @@ export function AlertView() {
       onClick={(e) => {
         e.stopPropagation();
         dismissAlert();
+        onClick?.();
       }}
     >
       <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-raised">{tile}</span>

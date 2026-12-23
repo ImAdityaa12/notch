@@ -117,6 +117,10 @@ function toHsl(r: number, g: number, b: number): [number, number, number] {
   return [h * 60, s, l];
 }
 
+/** Text fields holding the keyboard. Moving from one to the next, the new
+ *  one takes it before the old one lets go. */
+let holders = 0;
+
 /** Props for a text field in the island. The island window never takes
  *  focus, so keys would go to the app behind it: while the field is in use
  *  the window takes the keyboard, and gives it back after. */
@@ -125,6 +129,8 @@ export function useKeyboardField<T extends HTMLElement>() {
   const take = (el: T) => {
     if (holding.current) return;
     holding.current = true;
+    // Already here, from the field used before.
+    if (++holders > 1) return;
     // Stay open while typing, even with the cursor off the island.
     useIsland.getState().set({ picking: true });
     // Focus again once the window is active, so the caret is in the field.
@@ -135,6 +141,7 @@ export function useKeyboardField<T extends HTMLElement>() {
   const release = () => {
     if (!holding.current) return;
     holding.current = false;
+    if (--holders > 0) return;
     const s = useIsland.getState();
     s.set({ picking: false });
     // App search opened over the field and has the keyboard now.
