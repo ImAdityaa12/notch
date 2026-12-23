@@ -53,6 +53,8 @@ export const VIEWS = [
   "dictation-silent",
   "dictation-kept",
   "dictation-failed",
+  "dictation-word",
+  "dictation-word-common",
   "dictation-settings",
 ] as const;
 
@@ -312,9 +314,15 @@ export function seedDemo() {
       }
       break;
     }
+    case "dictation-word":
+      s.set({ media: paused, wordOffer: { heard: "toriy", word: "Tauri", common: false } });
+      break;
+    case "dictation-word-common":
+      s.set({ media: paused, wordOffer: { heard: "clothe", word: "Claude", common: true } });
+      break;
     case "dictation-settings": {
       const { settings } = useIsland.getState();
-      s.set({ open: true, panel: "settings", media: paused, settings: { ...settings, modules: { ...settings.modules, dictation: true } } });
+      s.set({ open: true, panel: "settings", media: paused, settings: { ...settings, modules: { ...settings.modules, dictation: true }, dictation: { ...settings.dictation, learn: true } }, remembered: [{ word: "Claude", soundsLike: ["clothe", "clod"] }, { word: "Tauri", soundsLike: ["toriy"] }, { word: "useEffect", soundsLike: ["use effect"] }] });
       break;
     }
     case "timer":

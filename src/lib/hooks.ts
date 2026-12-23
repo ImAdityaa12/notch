@@ -121,10 +121,14 @@ function toHsl(r: number, g: number, b: number): [number, number, number] {
  *  one takes it before the old one lets go. */
 let holders = 0;
 
+/** Longer than Windows takes to make the island the window in front. */
+const REFOCUS_MS = 150;
+
 /** Props for a text field in the island. The island window never takes
  *  focus, so keys would go to the app behind it: while the field is in use
- *  the window takes the keyboard, and gives it back after. */
-export function useKeyboardField<T extends HTMLElement>() {
+ *  the window takes the keyboard, and gives it back after. `onLeave` runs
+ *  once the field has really lost it. */
+export function useKeyboardField<T extends HTMLElement>(onLeave?: () => void) {
   const holding = useRef(false);
   const take = (el: T) => {
     if (holding.current) return;
@@ -157,8 +161,10 @@ export function useKeyboardField<T extends HTMLElement>() {
       const el = e.currentTarget;
       // Taking focus can blur and refocus the field for a moment.
       setTimeout(() => {
-        if (!(document.hasFocus() && document.activeElement === el)) release();
-      }, 0);
+        if (document.hasFocus() && document.activeElement === el) return;
+        release();
+        onLeave?.();
+      }, REFOCUS_MS);
     },
   };
 }

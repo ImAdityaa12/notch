@@ -99,6 +99,9 @@ pub struct Dictation {
     pub model: String,
     /// "auto", "en" or "hi", as Whisper names them.
     pub language: String,
+    /// Notice corrected words after a dictation. Reads the text box, so it is
+    /// off until asked for.
+    pub learn: bool,
 }
 
 impl Default for Dictation {
@@ -110,6 +113,7 @@ impl Default for Dictation {
             // far better, in Latin letters. It wants to be told "en" for both.
             model: "ggml-hindi2hinglish-apex-q5_0.bin".into(),
             language: "en".into(),
+            learn: false,
         }
     }
 }
@@ -392,7 +396,7 @@ mod tests {
     fn dictation_is_off_until_asked_for() {
         let old = r#"{ "paletteHotkey": "Alt+K", "modules": { "timer": false } }"#;
         let s: Settings = serde_json::from_str(old).unwrap();
-        assert!(!s.modules.dictation);
+        assert!(!s.modules.dictation && !s.dictation.learn);
         assert_eq!(s.dictation.hotkey, "Ctrl+Shift+Space");
         assert_eq!(s.palette_hotkey, "Alt+K");
         assert!(!s.modules.timer && s.modules.mail);

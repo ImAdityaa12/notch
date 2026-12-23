@@ -9,6 +9,8 @@ import {
   type Clip,
   type Device,
   type Dictation,
+  type Remembered,
+  type WordOffer,
   type Download,
   type HotkeyName,
   type Mail,
@@ -84,6 +86,9 @@ export const commands = {
   dictationCopy: () => call("dictation_copy"),
   dictationRetry: () => call("dictation_retry"),
   dictationDismiss: () => call("dictation_dismiss"),
+  /** The answer to "Remember this word?". No: do not ask again. */
+  dictationRemember: ({ heard, word }: WordOffer, yes: boolean) => call("dictation_remember", { heard, word, yes }),
+  dictationForget: (word: string) => call("dictation_forget", { word }),
 
   shelfAdd: (paths: string[]) => call("shelf_add", { paths }),
   shelfRemove: (path: string) => {
@@ -515,6 +520,8 @@ const handlers: Handlers = {
   "palette://hotkey-status": (p) => store().set({ hotkey: p as { key: string; ok: boolean } }),
   "dictation://hotkey-status": (p) => store().set({ dictationHotkey: p as { key: string; ok: boolean } }),
   "dictation://installed": (p) => store().set({ dictationInstalled: p as boolean }),
+  "dictation://learn": (p) => store().set({ wordOffer: p as WordOffer | null }),
+  "dictation://words": (p) => store().set({ remembered: p as Remembered[] }),
   "dictation://state": (p) => store().set({ dictation: p as Dictation }),
   "stats://snapshot": (p) => store().set({ stats: p as Stats }),
   "glass://wallpaper": (p) => store().set({ wallpaper: p as Wallpaper }),

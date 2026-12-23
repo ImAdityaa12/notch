@@ -61,7 +61,7 @@ impl Target {
         }
     }
 
-    fn is_front(&self) -> bool {
+    pub fn is_front(&self) -> bool {
         self.window != 0 && *self == Self::front()
     }
 
@@ -99,6 +99,28 @@ impl Target {
             .and_then(|p| Path::new(p).file_name())
             .map(|n| n.to_string_lossy().to_lowercase())
             .unwrap_or_default()
+    }
+}
+
+/// Apps whose text is not read for corrections. A terminal's text is not the
+/// person's, and code editors change how they work, and ask about it, when
+/// something reads them the way a screen reader does.
+const UNREAD: [&str; 8] = [
+    "code.exe",
+    "code - insiders.exe",
+    "vscodium.exe",
+    "cursor.exe",
+    "windsurf.exe",
+    "devenv.exe",
+    "keepassxc.exe",
+    "1password.exe",
+];
+
+impl Target {
+    /// Whether corrections can be looked for there.
+    pub fn is_readable(&self) -> bool {
+        let program = self.program();
+        kind(&self.class(), &program) == Kind::Normal && !UNREAD.contains(&program.as_str())
     }
 }
 

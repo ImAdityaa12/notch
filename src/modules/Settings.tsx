@@ -1,7 +1,8 @@
 // Settings, inside the open island. Saved by Rust as JSON in the app's
 // config folder; "Start with Windows" is the current user's Run key.
-import { useEffect, useState, type ReactNode } from "react";
-import { Chip, Shortcut, Toggle } from "../island/ui";
+import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
+import { X } from "lucide-react";
+import { Chip, IconButton, Shortcut, Toggle, icon } from "../island/ui";
 import { commands } from "../lib/bridge";
 import { cn } from "../lib/format";
 import { useKeyboardField } from "../lib/hooks";
@@ -218,6 +219,7 @@ function DictationRows() {
   const value = useIsland((s) => s.settings.dictation.hotkey);
   const status = useIsland((s) => s.dictationHotkey);
   const installed = useIsland((s) => s.dictationInstalled);
+  const learn = useIsland((s) => s.settings.dictation.learn);
   return (
     <>
       <Row label="Dictation">
@@ -243,9 +245,40 @@ function DictationRows() {
             />
           </Row>
           <Taken value={value} status={status} />
+          <Row label="Learn from corrections">
+            <Toggle
+              label="Learn from corrections"
+              checked={learn}
+              onChange={(learn) => commands.setSettings({ dictation: { learn } })}
+            />
+          </Row>
+          <p className="-mt-1 mb-1 shrink-0 text-12 text-fg-muted">
+            Correct a word after dictating, and Notch offers to remember it. For 90 seconds it reads the text box you
+            dictated into, never a password. Nothing leaves this PC
+          </p>
+          <RememberedWords />
         </>
       )}
     </>
+  );
+}
+
+/** What dictation remembers, to look at and take back. */
+function RememberedWords() {
+  const words = useIsland((s) => s.remembered);
+  if (words.length === 0) return null;
+  return (
+    <ul aria-label="Remembered words" className="mb-1 flex max-h-40 shrink-0 flex-col gap-1 overflow-y-auto">
+      {words.map(({ word, soundsLike }) => (
+        <li key={word} className="flex items-center gap-2 rounded-lg bg-raised py-0.5 pr-0.5 pl-2.5">
+          <span className="min-w-0 truncate text-13 text-fg">{word}</span>
+          <span className="min-w-0 flex-1 truncate text-12 text-fg-muted">for {soundsLike.join(", ")}</span>
+          <IconButton label={`Forget ${word}`} className="size-7" onClick={() => commands.dictationForget(word)}>
+            <X {...icon} size={14} />
+          </IconButton>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -278,11 +311,26 @@ function keyName(code: string): string | null {
     Comma: ",",
     Period: ".",
     Slash: "/",
+    Enter: "Enter",
+    Insert: "Insert",
+    Home: "Home",
+    End: "End",
+    PageUp: "PageUp",
+    PageDown: "PageDown",
+    ArrowUp: "Up",
+    ArrowDown: "Down",
+    ArrowLeft: "Left",
+    ArrowRight: "Right",
   };
   return named[code] ?? null;
 }
 
-/** Click, then press the new shortcut. Esc keeps the old one, Backspace
+const heldKeys = (e: KeyboardEvent) =>
+  [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Win"].filter((m): m is string => !!m);
+const MODIFIERS = new Set(["Control", "Alt", "AltGraph", "Shift", "Meta"]);
+
+/** Click, then press the new shortcut. It shows the keys as they go down, and
+ *  says what is missing when they are let go too early. Esc keeps the old one, Backspace
  *  turns it off. A letter alone is refused: it would take that key from
  *  every app. */
 function HotkeyField({
@@ -298,12 +346,14 @@ function HotkeyField({
 }) {
   const recording = useIsland((s) => s.recordingHotkey === slot);
   const [hint, setHint] = useState<string | null>(null);
-  const keyboard = useKeyboardField<HTMLButtonElement>();
+  const [held, setHeld] = useState<string[]>([]);
   const stop = () => {
     // Going from one field to the other, that one may be recording by now.
     if (useIsland.getState().recordingHotkey === slot) commands.recordHotkey(null);
     setHint(null);
+    setHeld([]);
   };
+  const keyboard = useKeyboardField<HTMLButtonElement>(stop);
   useEffect(() => stop, []);
   const save = (combo: string) => {
     onSave(combo);
@@ -316,27 +366,37 @@ function HotkeyField({
         aria-label={recording ? "Press the new shortcut" : `${title}: ${value || "off"}. Click to change`}
         onPointerDown={keyboard.onPointerDown}
         onFocus={keyboard.onFocus}
-        onBlur={(e) => {
-          stop();
-          keyboard.onBlur(e);
-        }}
+        onBlur={keyboard.onBlur}
         onClick={() => {
           commands.recordHotkey(slot);
           setHint(null);
+          setHeld([]);
         }}
         onKeyDown={(e) => {
           if (!recording) return;
           e.preventDefault();
           if (e.key === "Escape") return stop();
           if (e.key === "Backspace" || e.key === "Delete") return save("");
+          const mods = heldKeys(e);
+          if (MODIFIERS.has(e.key)) {
+            setHint(null);
+            return setHeld(mods);
+          }
           const name = keyName(e.code);
-          if (!name) return;
-          const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Win"].filter(
-            (m): m is string => !!m,
-          );
+          if (!name) return setHint("That key does not work, try another");
           // Function keys may stand alone.
           if (!mods.length && !/^F\d+$/.test(name)) return setHint("Add Ctrl, Alt or Shift");
           save([...mods, name].join("+"));
+        }}
+        onKeyUp={(e) => {
+          if (!recording || !MODIFIERS.has(e.key)) return;
+          e.preventDefault();
+          // Hold to talk can be Ctrl+Win and the like. Without Win, as in
+          // Ctrl+Shift, it would be the start of too many other shortcuts.
+          if (slot === "dictation" && held.length > 1 && held.includes("Win")) return save(held.join("+"));
+          const mods = heldKeys(e);
+          setHeld(mods);
+          if (!mods.length && held.length) setHint("Also press a letter, Space or F key");
         }}
         className={cn(
           "flex h-7 items-center rounded-lg px-1.5 text-13 text-fg-2 transition-[background-color,scale] duration-150 ease-out active:scale-[0.97]",
@@ -344,7 +404,7 @@ function HotkeyField({
         )}
       >
         {recording ? (
-          <span className="px-1.5 text-fg">{hint ?? "Press keys"}</span>
+          <span className="px-1.5 text-fg">{hint ?? (held.length ? `${held.join(" + ")} + …` : "Press keys")}</span>
         ) : value ? (
           <Shortcut combo={value} />
         ) : (

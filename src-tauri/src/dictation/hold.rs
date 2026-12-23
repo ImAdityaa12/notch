@@ -6,7 +6,9 @@
 //! A keyboard hook also runs for that short time, never otherwise. It hides
 //! two things from the app in front: Esc (with Ctrl and Shift down, Windows
 //! would open Task Manager instead of cancelling) and the main key's repeats,
-//! which would type spaces when Ctrl comes up a moment before Space.
+//! which would type spaces when Ctrl comes up a moment before Space. For a
+//! shortcut like Ctrl+Win it also notices another key, which makes it a
+//! different shortcut (Ctrl+Win+Left), and lets that one through.
 
 use std::{
     cell::Cell,
@@ -41,6 +43,11 @@ pub struct Combo {
 }
 
 impl Combo {
+    /// Ctrl+Win and the like: no key of its own.
+    fn is_alone(&self) -> bool {
+        is_modifier(self.vk)
+    }
+
     /// Every key of the shortcut is still down.
     pub fn is_held(&self) -> bool {
         down(VIRTUAL_KEY(self.vk as u16))
@@ -62,6 +69,11 @@ impl Combo {
         }
         true
     }
+}
+
+fn is_modifier(vk: u32) -> bool {
+    // Shift, Ctrl and Alt, and each of them left and right; and Win.
+    matches!(vk, 0x10..=0x12 | 0xA0..=0xA5 | 0x5B | 0x5C)
 }
 
 fn down(vk: VIRTUAL_KEY) -> bool {
@@ -98,6 +110,8 @@ static KEY: AtomicU32 = AtomicU32::new(0);
 /// Esc cancels, and is hidden, only while this is on.
 static LISTENING: AtomicBool = AtomicBool::new(false);
 static ESCAPED: AtomicBool = AtomicBool::new(false);
+/// The shortcut has no key of its own, so any other key cancels too.
+static ALONE: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     static HOOK: Cell<Option<HHOOK>> = const { Cell::new(None) };
@@ -109,6 +123,7 @@ pub fn guard(combo: Combo) -> u32 {
     let number = NUMBER.fetch_add(1, Ordering::Relaxed) + 1;
     KEY.store(combo.vk, Ordering::Relaxed);
     ESCAPED.store(false, Ordering::Relaxed);
+    ALONE.store(combo.is_alone(), Ordering::Relaxed);
     LISTENING.store(true, Ordering::Relaxed);
     if HOOK.get().is_none() {
         unsafe {
@@ -120,11 +135,18 @@ pub fn guard(combo: Combo) -> u32 {
     // Windows keeps the shortcut's main key from the app, which then sees
     // Ctrl and Shift (or Alt) alone. Alone they open menus and switch the
     // keyboard language when let go; a key in between prevents that.
-    send(&[NO_KEY]);
+    mask();
     number
 }
 
-/// Esc was pressed since the guard went up.
+/// Keeps the modifiers from doing something of their own when let go, such as
+/// Win opening the Start menu.
+pub fn mask() {
+    send(&[NO_KEY]);
+}
+
+/// Esc was pressed since the guard went up, or a key that makes this another
+/// shortcut.
 pub fn escaped() -> bool {
     ESCAPED.load(Ordering::Relaxed)
 }
@@ -161,6 +183,14 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         if vk == VK_ESCAPE.0 as u32 && pressed && LISTENING.load(Ordering::Relaxed) {
             ESCAPED.store(true, Ordering::Relaxed);
             return LRESULT(1);
+        }
+        if pressed
+            && ALONE.load(Ordering::Relaxed)
+            && LISTENING.load(Ordering::Relaxed)
+            && !is_modifier(vk)
+            && vk != NO_KEY.0 as u32
+        {
+            ESCAPED.store(true, Ordering::Relaxed);
         }
         if vk == KEY.load(Ordering::Relaxed) && pressed {
             return LRESULT(1);

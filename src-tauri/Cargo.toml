@@ -1,6 +1,6 @@
 [package]
 name = "notch"
-version = "0.1.10"
+version = "0.1.11"
 description = "A Dynamic Island for Windows laptops"
 edition = "2021"
 
@@ -50,6 +50,7 @@ features = [
   "Wdk_Graphics_Direct3D",
   "Win32_Devices_FunctionDiscovery",
   "Win32_Foundation",
+  "Win32_Globalization",
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Dxgi",
   "Win32_Graphics_Gdi",
@@ -79,6 +80,7 @@ features = [
   "Win32_System_Threading",
   "Win32_System_Variant",
   "Win32_System_Wmi",
+  "Win32_UI_Accessibility",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_Shell",
   "Win32_UI_Shell_PropertiesSystem",

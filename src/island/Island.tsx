@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { commands, inApp } from "../lib/bridge";
 import { cn } from "../lib/format";
 import { CleaningBubble, CleaningCompact } from "../modules/Cleanup";
-import { DictationCard, DictationPill, dictationSize } from "../modules/Dictation";
+import { DictationCard, DictationPill, WordCard, dictationSize } from "../modules/Dictation";
 import { DownloadBubble, DownloadCompact } from "../modules/Downloads";
 import { MediaBubble, MediaCompact, MediaWash } from "../modules/NowPlaying";
 import { Palette } from "../modules/Palette";
@@ -44,7 +44,7 @@ const CARD_W = 400;
 
 /** PLAN.md section 3. Expanded height follows its content. */
 const SIZE: Record<
-  Exclude<ViewKind, "expanded" | "palette" | "dictation" | "dictation-card">,
+  Exclude<ViewKind, "expanded" | "palette" | "dictation" | "dictation-card" | "dictation-word">,
   { w: number; h: number; r: number }
 > = {
   idle: { w: 120, h: 32, r: 16 },
@@ -63,7 +63,7 @@ const SIZE: Record<
 };
 
 /** Views whose height follows their content. */
-const MEASURED = new Set<ViewKind>(["expanded", "palette", "dictation-card"]);
+const MEASURED = new Set<ViewKind>(["expanded", "palette", "dictation-card", "dictation-word"]);
 
 /** Hover must last this long before the island opens, so passing the
  *  cursor across the top of the screen does not open it. */
@@ -123,6 +123,8 @@ export function Island() {
   const onPaletteHeight = useCallback((h: number) => setPaletteH(Math.ceil(h)), []);
   const [cardH, setCardH] = useState(132);
   const onCardHeight = useCallback((h: number) => setCardH(Math.ceil(h)), []);
+  const [wordH, setWordH] = useState(72);
+  const onWordHeight = useCallback((h: number) => setWordH(Math.ceil(h)), []);
 
   const idleMedia = useIdleMedia();
   const size =
@@ -134,6 +136,8 @@ export function Island() {
         ? dictationSize(state.dictation.phase)
       : view.kind === "dictation-card"
         ? { w: CARD_W, h: cardH, r: 28 }
+      : view.kind === "dictation-word"
+        ? { w: CARD_W, h: wordH, r: 28 }
       : view.kind === "idle"
         ? idleSize(
             !!idleMedia,
@@ -315,7 +319,7 @@ export function Island() {
                   return;
                 }
                 // Dictation stays in view until it is done.
-                if (view.kind === "dictation" || view.kind === "dictation-card") return;
+                if (view.kind.startsWith("dictation")) return;
                 if (!state.open && !state.palette) useIsland.getState().set({ open: true });
               }}
               style={{ cursor: state.moving ? "grabbing" : undefined }}
@@ -351,7 +355,9 @@ export function Island() {
                             ? onPaletteHeight
                             : view.kind === "dictation-card"
                               ? onCardHeight
-                              : onHeight
+                              : view.kind === "dictation-word"
+                                ? onWordHeight
+                                : onHeight
                         }
                       />
                     </div>
@@ -420,6 +426,8 @@ function Content({
       return <DictationPill />;
     case "dictation-card":
       return <DictationCard onHeight={onHeight} />;
+    case "dictation-word":
+      return <WordCard onHeight={onHeight} />;
     case "volume":
       return <VolumeOsd />;
     case "brightness":

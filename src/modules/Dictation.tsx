@@ -1,19 +1,19 @@
 // Dictation in the island (PLAN.md section 14e): listening with a live
 // waveform, working, done, and the card that stays when the text could not be
 // pasted or the speech could not be read.
-import { AudioLines, Check, CircleAlert, ClipboardX, MicOff, X } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, type MouseEvent, type ReactNode } from "react";
+import { AudioLines, BookPlus, Check, CircleAlert, ClipboardX, MicOff, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { Button, IconButton, icon } from "../island/ui";
 import { commands, onVoice } from "../lib/bridge";
 import { clock, cn } from "../lib/format";
 import { useNow } from "../lib/hooks";
-import { useIsland, type Dictation } from "../store/island";
+import { useIsland, type Dictation, type WordOffer } from "../store/island";
 
 type Size = { w: number; h: number; r: number };
 
 /** The pill fits what it says. Kept and failed are cards, sized apart. */
 export function dictationSize(phase: Dictation["phase"]): Size {
-  const w = phase === "done" ? 104 : phase === "working" ? 144 : phase === "silent" ? 300 : 240;
+  const w = phase === "done" ? 124 : phase === "working" ? 144 : phase === "silent" ? 300 : 240;
   return { w, h: 36, r: 18 };
 }
 
@@ -25,7 +25,7 @@ export function DictationPill() {
     case "working":
       return <Line glyph={<AudioLines {...icon} className="text-fg-2" />}>Transcribing</Line>;
     case "done":
-      return <Line glyph={<Check {...icon} className="text-fg" />}>Pasted</Line>;
+      return <Line glyph={<Check {...icon} className="text-fg" />}>{reason === "learned" ? "Remembered" : "Pasted"}</Line>;
     case "silent":
       return (
         <Line glyph={<MicOff {...icon} className="text-fg-2" />}>
@@ -117,6 +117,58 @@ const REASONS: Record<string, string> = {
   mic: "The microphone did not start",
 };
 
+function useHeight(ref: RefObject<HTMLDivElement | null>, onHeight: (h: number) => void) {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    onHeight(el.offsetHeight);
+    const ro = new ResizeObserver(() => onHeight(el.offsetHeight));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ref, onHeight]);
+}
+
+/** A click on a card must not open the panel behind it. */
+const act = (fn: () => void) => (e: MouseEvent) => {
+  e.stopPropagation();
+  fn();
+};
+
+/** "Remember this word?", after the person corrected one. */
+export function WordCard({ onHeight }: { onHeight: (h: number) => void }) {
+  const offer = useIsland((s) => s.wordOffer);
+  const ref = useRef<HTMLDivElement>(null);
+  // Kept while the card leaves.
+  const last = useRef<WordOffer | null>(offer);
+  if (offer) last.current = offer;
+  const shown = last.current;
+  useHeight(ref, onHeight);
+  if (!shown) return null;
+  return (
+    <div ref={ref} role="alert" className="flex items-center gap-3 p-4" onClick={(e) => e.stopPropagation()}>
+      <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-raised">
+        <BookPlus {...icon} className="text-fg-2" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-14 font-medium break-words text-fg">Remember “{shown.word}”?</span>
+        <span className="block text-13 break-words text-fg-2">
+          {shown.common
+            ? `“${shown.heard}” is a normal word too. It will always become “${shown.word}”`
+            : `Instead of “${shown.heard}”`}
+        </span>
+      </span>
+      <span className="flex shrink-0 items-center gap-1">
+        <Button variant="primary" onClick={act(() => commands.dictationRemember(shown, true))}>
+          Remember
+        </Button>
+        <IconButton label="No, and do not ask again" onClick={act(() => commands.dictationRemember(shown, false))}>
+          <X {...icon} />
+        </IconButton>
+      </span>
+    </div>
+  );
+}
+
 /** Kept: the words, with Copy. Failed: the reason, with Retry when the
  *  recording is still there. */
 export function DictationCard({ onHeight }: { onHeight: (h: number) => void }) {
@@ -128,21 +180,7 @@ export function DictationCard({ onHeight }: { onHeight: (h: number) => void }) {
     last.current = { kept: phase === "kept", text: text ?? "", reason: REASONS[reason ?? ""] ?? "", retry };
   }
   const shown = last.current;
-
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    onHeight(el.offsetHeight);
-    const ro = new ResizeObserver(() => onHeight(el.offsetHeight));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [onHeight]);
-
-  // A click here must not open the panel behind the card.
-  const act = (fn: () => void) => (e: MouseEvent) => {
-    e.stopPropagation();
-    fn();
-  };
+  useHeight(ref, onHeight);
 
   return (
     <div ref={ref} role="alert" className="flex flex-col gap-3 p-4" onClick={(e) => e.stopPropagation()}>

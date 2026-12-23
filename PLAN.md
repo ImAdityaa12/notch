@@ -301,7 +301,7 @@ notch/
 | M5 | Fullscreen hide, settings, tray, autostart, notifications | Done. Settings view and JSON file, tray Settings / Pause / Quit, autostart through the HKCU Run key, notifications through `UserNotificationListener` (access was granted unpackaged on the dev machine; other Windows builds may need MSIX). Also mic and camera in use, Bluetooth audio connect and battery |
 | M6 | Polish and release | Not started |
 | M7 | Storage cleanup | Built (section 13). Catalog of 21 rules, project scan grouped by git repository, growth watch, never list and log in code, undo pill before every clean, flux progress bar, one admin prompt for system files, Docker disk compaction. Dry run tested on the dev PC (Node, Python, Rust, Docker installed, Docker not running). Not yet tested: a PC without Docker, Node and Python, a real system-files clean through the admin prompt, and compaction |
-| M8 | Dictation | D1 and D2 built and tried in the running app, voice test (D0) ready for the user's recordings (section 14k). The model on trial works on the dev PC only: how to ship the engine is not decided. Cleanup, dictionary and full settings (D3 to D5) not started |
+| M8 | Dictation | D1 and D2 built and tried in the running app, voice test (D0) ready for the user's recordings (section 14k). Words the person corrects can be remembered (14d). The model on trial works on the dev PC only: how to ship the engine is not decided. Cleanup, recent dictations and full settings (D3 to D5) not started |
 | M9 to M11 | Personal touches, meeting notes, capture and recap | Planned (sections 15 and 16). Nothing built yet |
 | M12 | Mail | G1 and G2 built, two real accounts connected (section 17g). Checked so far: unit tests for token and account storage, reading changes, a stale position, no repeated alerts, one account failing and quiet hours; Google's real servers refuse a made-up client as expected; the views with sample data in a browser; and in the running app (release build) the setup form and its keyboard, the client secret going only to Credential Manager, the sign-in page opening and Cancel, an account without a sign-in, editing and removing it, and "timer 25". Not yet: new mail alerts from Gmail and opening a mail in the right account. G3 to G7 not started |
 
@@ -450,7 +450,7 @@ Scanning, measuring and cleaning all happen on the device. Folder paths and size
 
 Hold a shortcut in any app, talk, let go, and clean text appears at the cursor. Notch remembers the words you teach it.
 
-**Status: hold to talk (D1) and speech to pasted text (D2) are built; the rest is planned.** Section 14k says what was checked and what is open. Off by default. Provider facts and prices below were read from the providers' docs in December 2026; check them again before building.
+**Status: hold to talk (D1), speech to pasted text (D2) and remembering corrected words (14d) are built; the rest is planned.** Section 14k says what was checked and what is open. Off by default. Provider facts and prices below were read from the providers' docs in December 2026; check them again before building.
 
 ### 14a. Scope
 
@@ -553,30 +553,38 @@ Do not build on `gpt-4o-transcribe`, `gpt-4o-mini-transcribe` or `whisper-1`: Op
 
 ### 14d. Memory of words
 
-`dictionary.json` in the app's config folder. Each entry:
+`dictionary.json` in the app's config folder: the remembered words, and the suggestions that were turned down.
 
 ```json
-{ "word": "Tauri", "soundsLike": ["tory", "tauree"], "source": "manual", "uses": 14, "lastUsed": 1798000000000 }
+{ "words": [{ "word": "Tauri", "soundsLike": ["toriy", "torei"] }], "ignored": [["jivan", "JSON"]] }
 ```
 
 **Where words come from**
 
-| Source | Version | What happens |
+| Source | State | What happens |
 |---|---|---|
-| Added in the Dictionary list | v1 | Saved at once |
-| Editing a recent dictation in the island | v1 | "Remember Gupta?" with Add and Ignore |
-| Correcting pasted text in another app | v1.1 | The same pill |
+| Correcting pasted text in another app | **Built** | "Remember Tauri?" with Remember and "do not ask again" |
+| Added by hand in a Dictionary list | Not built | Settings shows the remembered words and can remove them |
+| Editing a recent dictation in the island | Not built | Needs the list of recent dictations first |
 
-**Telling a correction from a rewrite.** Compare the two texts word by word. Offer to remember only when one or two neighbouring words were replaced and the new spelling is close to the old one, by letters or by sound. Changing "good" to "great" is a rewrite, not a correction. Ordinary words are never learned as "sounds like" entries on their own: a rule turning every "there" into "their" would break later dictations. An ignored suggestion is not offered again.
+Correcting text in the app was planned for v1.1. The user asked for it first, so it came first.
 
-**How words are used**
-1. As hints to the speech model. The most used and most recent go first, up to the provider's limit.
-2. In the cleanup prompt, to fix near misses from context.
-3. As exact, whole-word replacements at the end. Only "sounds like" entries do this.
+**Telling a correction from a rewrite.** Compare the two texts word by word, and look only at places where one to three words were replaced by one to three others.
+- The new spelling must be close to the old one, by letters or by consonants.
+- When both are normal words, nothing is asked: "good" to "great" is a rewrite, and a rule turning every "there" into "their" would break later dictations. Windows' own spell checker says what a normal word is.
+- When only the old one is a normal word ("clothe" to "Claude"), the question says so, since that word will be replaced everywhere.
+- Small Hindi words ("hai", "main", "raha") are never learned from: changing one is grammar.
+- Changing a remembered word back to what was heard removes the rule.
 
-The speech model is not retrained, so a saved word becomes much more likely, not certain.
+**How words are used.** As exact, whole-word replacements in the finished text, also for a word the model breaks in two ("use effect" becomes "useEffect"). Each way of mishearing a name has to be corrected once.
 
-**Learning inside other apps (v1.1).** After a paste, read the focused text box through UI Automation for up to 30 seconds, or until focus moves. Keep only the part around the pasted text. Runs on its own thread with a timeout, since a frozen app can block the call. Never reads password fields. Has its own switch, off until the user turns it on. Apps that do not expose their text simply get no suggestions.
+Hints to the speech model were planned too, and measured in December 2026 with 12 names and terms: 3 of the 12 came out right instead of 1, and the Hinglish got slightly worse (84% to 80% of words). Not used. An online provider with a real vocabulary setting may be different. The cleanup model (D3) can get the words in its prompt.
+
+**Watching for corrections** (`learn.rs`). After a paste, the text box is read through UI Automation for up to 90 seconds, or until another box or window has the focus, the text is gone (sent), or the next dictation starts. Only the dictated part is kept, in memory. It asks once the text has not changed for 1.8 seconds, or at once when the box is left.
+- Its own switch, "Learn from corrections", **off until the person turns it on**.
+- Never reads password fields, and never terminals or password managers. VS Code, its relatives and Visual Studio are left out as well: VS Code does not show its text to such a reader without changing how it works. So corrections there are not noticed.
+- Runs on its own thread, with a 2-second limit on each answer, since a frozen app can block the call. Texts over 200,000 characters are not read.
+- Chrome and apps built on it keep an extra description of the page once something has asked for it, which costs them a little work.
 
 ### 14e. In the island
 
@@ -587,6 +595,7 @@ The speech model is not retrained, so a saved word becomes much more likely, not
 | **Done** | A short check, then back to what was there |
 | **Could not paste** | The text with a Copy button; stays until dismissed |
 | **Failed** | The reason in plain words, with Retry |
+| **Corrected** | "Remember Tauri?", instead of "toriy". Goes away after 15 seconds |
 | **Expanded, Dictation tab** | Recent dictations (copy, edit, delete) and the Dictionary |
 | **Settings** | On/off, shortcut, microphone, language, cleanup on/off, provider, key with a Test button, learning from other apps |
 
@@ -604,12 +613,12 @@ No new Rust dependencies were needed; everything comes from the `windows` crate 
 | Online speech | `dictation/provider.rs` | The `Provider` interface and the tidying of answers are there. An online one would use `Windows.Web.Http`, which has multipart upload and follows the system proxy |
 | Offline engine | `dictation/local.rs` | Starts and stops whisper.cpp's own server. It speaks HTTP and not over a private pipe as planned, because that works with the official program unchanged. It listens on 127.0.0.1 only, on a port Windows picks, behind a random address; before any sound is sent, Windows is asked whether the port still belongs to that process. It writes nothing to disk. A job object ends it with Notch, however Notch ends. Closed after 3 idle minutes, when the island hides for a fullscreen app, and when dictation is turned off. Downloading it is not built (see "How the offline engine ships"). |
 | Cleanup | `dictation/clean.rs` | Prompt and checks (section 14g) |
-| Dictionary | `dictation/dictionary.rs` | Storage, hint selection, replacements, correction detection |
+| Dictionary | `dictation/dictionary.rs`, `dictation/learn.rs` | Storage and replacements; noticing corrections in other apps |
 | Paste | `dictation/paste.rs` | Through the clipboard thread in `sources/clipboard.rs`, then Ctrl+V with `SendInput` |
 | Key | `dictation/key.rs` | Windows Credential Manager. Never in `settings.json`, never sent to the UI, which only learns whether a key is set. |
 | UI | `modules/Dictation.tsx`, `store/island.ts`, `Island.tsx`, `demo.ts` | New views, tab and sample data |
 
-**Default shortcut: Ctrl+Shift+Space.** It can be changed. It clashes with parameter hints in VS Code. Ctrl+Win, with no other key, would need a keyboard hook that runs all the time, so it is left out of v1.
+**Default shortcut: Ctrl+Shift+Space.** It can be changed. It clashes with parameter hints in VS Code. It can also be Ctrl+Win, Alt+Win or the like, with no other key: this was thought to need a keyboard hook that runs all the time, but Windows gives such a shortcut out when it is registered once for each modifier that can go down last. Any other key pressed meanwhile cancels the dictation and goes through, so Ctrl+Win+Left still works. Combinations without Win, such as Ctrl+Shift, are refused, because they begin too many other shortcuts.
 
 ### 14g. Rules that keep it safe
 
@@ -643,10 +652,10 @@ No new Rust dependencies were needed; everything comes from the `windows` crate 
 | D1 | Hold to talk | Holding the shortcut shows a live waveform; release gives a correct 16 kHz recording; the search shortcut still works; the microphone closes every time |
 | D2 | Speech to pasted text | Works in Notepad, Chrome, VS Code, Discord, Word and Windows Terminal; every paste rule in 14g checked by hand |
 | D3 | Cleanup | Fillers and self-corrections handled; dictated questions and commands typed, not obeyed; falls back to raw text |
-| D4 | Dictionary and history | A saved name comes out right in new dictations; an edit in the island offers to remember the word; tests cover correction versus rewrite |
+| D4 | Dictionary and history | A saved name comes out right in new dictations; an edit in the island offers to remember the word; tests cover correction versus rewrite. **Dictionary built, history not** |
 | D5 | Settings and errors | No key, wrong key, offline, rate limit, no microphone and blocked microphone access each show a clear message |
 | D6 | v1 release | Targets below measured; README updated |
-| D7 | Learning in other apps (v1.1) | Works in Notepad, Chrome and Word; password fields never read; a frozen app does not freeze Notch |
+| D7 | Learning in other apps (built early) | Works in Notepad, Chrome and Word; password fields never read; a frozen app does not freeze Notch |
 
 **Targets**
 
@@ -678,7 +687,8 @@ Checked in the running app (debug build with settings of its own), with a record
 | **Clipboard** | Text, HTML, rich text, an image, files and an empty clipboard came back; something copied in the meantime stays; a dictation does not enter Notch's own list. An app that blocks the clipboard gives the Copy card. Windows' own history (Win+V) was not looked at |
 | **Microphone** | Closed after every dictation, seen in Windows' list of audio sessions |
 | **Engine** | Never more than one; closed after 3 minutes, when turned off and when Notch was killed. If it dies while working it is started again once; after that the card offers Retry, which works |
-| **Settings** | Turning on and off, another shortcut, and one that is already taken (says so) |
+| **Settings** | Turning on and off, another shortcut, Ctrl+Win (both orders, without opening the Start menu), and one that is already taken (says so) |
+| **Learning a word** | In Chrome (text box and rich text), Word and Notepad, correcting a word brought the question about 2 seconds later, and at once when the text was sent. A remembered word came out right in the next dictation; "do not ask again" held; changing a word back removed the rule; nothing was asked in a password field. **Not tried: Discord** |
 
 Known limits:
 - Two dictations in a row get no space between them.

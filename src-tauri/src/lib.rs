@@ -47,6 +47,8 @@ pub fn run() {
             dictation::dictation_copy,
             dictation::dictation_retry,
             dictation::dictation_dismiss,
+            dictation::dictation_remember,
+            dictation::dictation_forget,
             shelf::shelf_add,
             shelf::shelf_remove,
             shelf::shelf_clear,

@@ -196,6 +196,12 @@ export type Dictation = {
   retry: boolean;
 };
 
+/** "Remember this word?", after a correction. `common`: what was heard is a
+ *  normal word too. */
+export type WordOffer = { heard: string; word: string; common: boolean };
+/** A word dictation remembers, and what the speech model writes for it. */
+export type Remembered = { word: string; soundsLike: string[] };
+
 /** An app from the Start menu's All apps list. */
 export type AppEntry = { id: string; name: string };
 
@@ -246,7 +252,7 @@ export type Settings = {
   /** Gmail accounts and the user's own Google client ID. */
   mail: { clientId: string; accounts: MailAccount[]; quiet: QuietHours };
   /** `hotkey` is held while talking; empty is off. */
-  dictation: { hotkey: string };
+  dictation: { hotkey: string; learn: boolean };
 };
 
 export const defaultSettings: Settings = {
@@ -274,7 +280,7 @@ export const defaultSettings: Settings = {
   position: null,
   cleanup: { choices: {}, weekly: false },
   mail: { clientId: "", accounts: [], quiet: { on: false, from: "22:00", to: "07:00" } },
-  dictation: { hotkey: "Ctrl+Shift+Space" },
+  dictation: { hotkey: "Ctrl+Shift+Space", learn: false },
 };
 
 /** The shortcuts Settings can change. */
@@ -356,6 +362,8 @@ type State = {
   dictation: Dictation;
   /** The speech engine and its model are on this PC. */
   dictationInstalled: boolean;
+  wordOffer: WordOffer | null;
+  remembered: Remembered[];
   /** The last storage scan. */
   storage: Storage | null;
   /** Null until Rust reports, or with no account. */
@@ -434,6 +442,8 @@ export const useIsland = create<State & Actions>()((set, get) => ({
   dictationHotkey: null,
   dictation: { phase: "off", text: null, reason: null, device: null, retry: false },
   dictationInstalled: true,
+  wordOffer: null,
+  remembered: [],
   storage: null,
   mail: null,
   cleaning: null,
@@ -509,6 +519,7 @@ export type ViewKind =
   | "alert"
   | "dictation"
   | "dictation-card"
+  | "dictation-word"
   | TransientKind
   | Persistent;
 
@@ -537,6 +548,8 @@ export function pickView(s: State): View {
   if (phase !== "off") {
     return { kind: phase === "kept" || phase === "failed" ? "dictation-card" : "dictation", bubble: null };
   }
+  // Asked right after a correction, and gone by itself soon after.
+  if (s.wordOffer) return { kind: "dictation-word", bubble: null };
   if (s.alert) return { kind: "alert", bubble: null };
   if (s.open) return { kind: "expanded", bubble: null };
   if (s.transient) return { kind: s.transient.kind, bubble: null };

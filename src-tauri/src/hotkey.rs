@@ -17,7 +17,7 @@ use windows::Win32::{
     UI::{
         Input::KeyboardAndMouse::{
             RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
-            MOD_SHIFT, MOD_WIN,
+            MOD_SHIFT, MOD_WIN, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
         },
         WindowsAndMessaging::{
             GetMessageW, PeekMessageW, PostThreadMessageW, MSG, PM_NOREMOVE, WM_APP, WM_HOTKEY,
@@ -51,13 +51,42 @@ struct Slot {
     key: fn(&Settings) -> &str,
     event: &'static str,
     pressed: fn(&AppHandle, &MSG),
+    /// May be Ctrl+Win and the like, with no other key.
+    alone: bool,
     held: Option<String>,
     status: Option<Status>,
 }
 
 impl Slot {
     fn new(id: i32, key: fn(&Settings) -> &str, event: &'static str, pressed: fn(&AppHandle, &MSG)) -> Self {
-        Self { id, key, event, pressed, held: None, status: None }
+        Self { id, key, event, pressed, alone: false, held: None, status: None }
+    }
+
+    /// The numbers this slot registers with Windows: one for each key that can
+    /// complete the shortcut.
+    fn ids(&self) -> std::ops::Range<i32> {
+        self.id * 10..(self.id + 1) * 10
+    }
+
+    /// All of them or none. False when Windows does not give it out.
+    fn register(&self, combo: &str) -> bool {
+        let Some((mods, keys)) = parse(combo, self.alone) else { return false };
+        let ok = self
+            .ids()
+            .zip(&keys)
+            .all(|(id, vk)| unsafe { RegisterHotKey(None, id, mods | MOD_NOREPEAT, *vk) }.is_ok());
+        if !ok {
+            self.unregister();
+        }
+        ok
+    }
+
+    fn unregister(&self) {
+        for id in self.ids() {
+            unsafe {
+                let _ = UnregisterHotKey(None, id);
+            }
+        }
     }
 }
 
@@ -67,7 +96,7 @@ fn slots() -> [Slot; 2] {
             crate::island::take_keyboard(app);
             let _ = app.emit("palette://hotkey", ());
         }),
-        Slot::new(
+        Slot { alone: true, ..Slot::new(
             2,
             |s| if s.modules.dictation { &s.dictation.hotkey } else { "" },
             "dictation://hotkey-status",
@@ -76,7 +105,7 @@ fn slots() -> [Slot; 2] {
                 let (mods, vk) = (msg.lParam.0 as u32 & 0xFFFF, msg.lParam.0 as u32 >> 16);
                 dictation::press(app, dictation::hold::Combo { mods: HOT_KEY_MODIFIERS(mods), vk });
             },
-        ),
+        ) },
     ]
 }
 
@@ -93,7 +122,7 @@ pub fn setup(app: &AppHandle) {
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
             match msg.message {
                 WM_HOTKEY => {
-                    if let Some(slot) = slots.iter().find(|s| s.id as usize == msg.wParam.0) {
+                    if let Some(slot) = slots.iter().find(|s| s.ids().contains(&(msg.wParam.0 as i32))) {
                         (slot.pressed)(&app, &msg);
                     }
                 }
@@ -146,9 +175,7 @@ fn apply(app: &AppHandle, slots: &mut [Slot]) {
     for slot in slots.iter_mut() {
         if slot.held.is_some() && slot.held != wanted(slot).1 {
             slot.held = None;
-            unsafe {
-                let _ = UnregisterHotKey(None, slot.id);
-            }
+            slot.unregister();
         }
     }
     for slot in slots.iter_mut() {
@@ -158,9 +185,7 @@ fn apply(app: &AppHandle, slots: &mut [Slot]) {
             // known about this shortcut still stands.
             slot.held.is_some() || slot.status.as_ref().filter(|s| s.key == key).is_none_or(|s| s.ok)
         } else {
-            let ok = want.as_deref().and_then(parse).is_some_and(|(mods, vk)| {
-                unsafe { RegisterHotKey(None, slot.id, mods | MOD_NOREPEAT, vk) }.is_ok()
-            });
+            let ok = want.as_deref().is_some_and(|combo| slot.register(combo));
             if ok {
                 slot.held = want;
             }
@@ -176,7 +201,12 @@ fn apply(app: &AppHandle, slots: &mut [Slot]) {
 
 /// "Ctrl+Shift+K" to modifiers and a virtual-key code. The key names are the
 /// ones the settings recorder writes.
-fn parse(combo: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
+///
+/// `alone` allows Ctrl+Win and the like with no other key. Windows reports
+/// such a shortcut for the modifier that goes down last, so there is a code
+/// for each. Win has to be one of them: Ctrl+Shift alone is the start of too
+/// many shortcuts in every app.
+fn parse(combo: &str, alone: bool) -> Option<(HOT_KEY_MODIFIERS, Vec<u32>)> {
     let mut mods = HOT_KEY_MODIFIERS(0);
     let mut vk = None;
     for part in combo.split('+').map(str::trim) {
@@ -189,11 +219,15 @@ fn parse(combo: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
             _ => return None,
         }
     }
-    let vk = vk?;
+    let Some(vk) = vk else {
+        let keys = [(MOD_CONTROL, VK_CONTROL), (MOD_ALT, VK_MENU), (MOD_SHIFT, VK_SHIFT), (MOD_WIN, VK_LWIN), (MOD_WIN, VK_RWIN)];
+        let fine = alone && mods.contains(MOD_WIN) && mods != MOD_WIN;
+        return fine.then(|| (mods, keys.iter().filter(|(m, _)| mods.contains(*m)).map(|(_, vk)| vk.0 as u32).collect()));
+    };
     // A bare letter would take that key from every app. Function keys may
     // stand alone.
     let function_key = (0x70..=0x87).contains(&vk);
-    (mods.0 != 0 || function_key).then_some((mods, vk))
+    (mods.0 != 0 || function_key).then(|| (mods, vec![vk]))
 }
 
 fn key_code(name: &str) -> Option<u32> {
@@ -209,6 +243,15 @@ fn key_code(name: &str) -> Option<u32> {
         "SPACE" => 0x20,
         "ENTER" => 0x0D,
         "TAB" => 0x09,
+        "PAGEUP" => 0x21,
+        "PAGEDOWN" => 0x22,
+        "END" => 0x23,
+        "HOME" => 0x24,
+        "LEFT" => 0x25,
+        "UP" => 0x26,
+        "RIGHT" => 0x27,
+        "DOWN" => 0x28,
+        "INSERT" => 0x2D,
         ";" => 0xBA,
         "=" => 0xBB,
         "," => 0xBC,
@@ -230,9 +273,11 @@ mod tests {
 
     #[test]
     fn reads_shortcuts() {
+        let parse = |combo| parse(combo, false).map(|(mods, keys)| (mods, keys[0]));
         assert_eq!(parse("Ctrl+K"), Some((MOD_CONTROL, 0x4B)));
         assert_eq!(parse("Ctrl+Shift+Space"), Some((MOD_CONTROL | MOD_SHIFT, 0x20)));
         assert_eq!(parse("F9"), Some((HOT_KEY_MODIFIERS(0), 0x78)));
+        assert_eq!(parse("Ctrl+Insert"), Some((MOD_CONTROL, 0x2D)));
         // A bare key would take it from every app; two keys are no shortcut.
         assert_eq!(parse("K"), None);
         assert_eq!(parse("Ctrl+K+J"), None);
@@ -241,9 +286,20 @@ mod tests {
     }
 
     #[test]
+    fn modifiers_alone() {
+        let keys = |combo, alone| parse(combo, alone).map(|(_, keys)| keys);
+        assert_eq!(keys("Ctrl+Win", true), Some(vec![0x11, 0x5B, 0x5C]));
+        assert_eq!(keys("Ctrl+Win", false), None);
+        // The start of other shortcuts, or of the Start menu.
+        assert_eq!(keys("Ctrl+Shift", true), None);
+        assert_eq!(keys("Win", true), None);
+        assert_eq!(keys("Ctrl+Win+D", true), Some(vec![0x44]));
+    }
+
+    #[test]
     fn each_shortcut_has_its_own_number_and_event() {
         let [a, b] = slots();
-        assert_ne!(a.id, b.id);
+        assert!(a.ids().all(|id| !b.ids().contains(&id)));
         assert_ne!(a.event, b.event);
         // Dictation is off until the user turns it on, and holds no keys.
         let mut s = Settings::default();
