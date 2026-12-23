@@ -538,7 +538,25 @@ What the Hinglish model needs, learned by measuring:
 | **Small model on this PC**: Qwen3 1.7B (1.4 GB) or 4B (2.5 GB) | With Whisper loaded about 2.2 GB is free on the dev laptop: 1.7B should fit, 4B does not |
 | **Online free tier** (Google or Cloudflare) | Text leaves the PC; Google uses free-tier content |
 
-**How the offline engine ships.** Not inside Notch. It is a separate helper built from whisper.cpp (MIT) with Vulkan, so it runs on both NVIDIA and AMD graphics. It is downloaded only when the person picks "On this PC", checked against a known hash, started for a dictation and closed after a few idle minutes to give the memory back. Notch itself stays small and idle use does not change.
+**How the offline engine ships.** Not inside Notch. For now the person downloads whisper.cpp's official build and a model and puts both in place by hand; the README has the steps ("Set up dictation"). Having Notch do it is future work, below.
+
+**PCs without an NVIDIA card** can use a small model on the processor. Measured on the dev laptop with the official processor build and the same 21 computer-voice clips:
+
+| Model, on the processor | Size | One sentence | English | Hinglish | Names | Technical |
+|---|---|---|---|---|---|---|
+| Whisper base `q5_1` | 60 MB | 0.85 s | 99% | 17% | 73% | 71% |
+| Whisper small `q5_1` | 190 MB | 3.1 s | 99% | 14% | 73% | 75% |
+| `Oriserve/Whisper-Hindi2Hinglish-Swift` (Apache 2.0), `q5_1` | about 60 MB | 0.9 s | 99% | 72% | 78% | 77% |
+
+So Swift is the one to offer there, and small is not worth its time.
+
+**Future plan: an engine Notch downloads by itself.** Put off in December 2026, because it made the first version too complicated.
+1. **Build** whisper.cpp v1.9.2 with Vulkan, so one engine of a size fit to ship covers NVIDIA, AMD and Intel graphics. It needs the Vulkan SDK, which installs into one folder without admin rights (`copy_only=1`), and the MinGW compiler already used for Notch. The compiler's `bin` folder has to come first in PATH. Linking the runtime statically does away with the Visual C++ runtime; the parts of the engine then clashed over `_Unwind_Resume`, and `-Wl,--exclude-libs,ALL` is the fix to try. **It was not finished: no Vulkan engine has run yet.**
+2. **Choose the graphics card.** whisper.cpp takes the first one Windows lists, which on a laptop can be the slow built-in one. Prefer the separate card.
+3. **Measure** it on the RTX 3050 and the built-in Radeon, plugged in and on battery. Use Swift on the processor when the graphics are too slow.
+4. **Host** the engine and the converted models as files of a GitHub release. The licenses (MIT, Apache 2.0) allow it with their notices.
+5. **Download** from settings when dictation is turned on: size shown first, progress, resume, a known SHA-256 for each file, and nothing put in place until it matches.
+6. **Let the person pick the model** in settings instead of in `settings.json`.
 
 [Handy](https://github.com/cjpais/Handy) (MIT) is an open source offline dictation app also built with Tauri v2. Read it before D1 for its microphone, Vulkan and paste handling.
 
@@ -611,7 +629,7 @@ No new Rust dependencies were needed; everything comes from the `windows` crate 
 | Keys while held | `dictation/hold.rs` | A keyboard hook, **only while the shortcut is held**. The plan was to have none, but without it Space types into the app when Ctrl is let go first, and Esc opens Task Manager, because Windows owns Ctrl+Shift+Esc. The hook swallows the shortcut's own key and Esc and looks at nothing else. |
 | Microphone | `dictation/mic.rs` | WASAPI capture. Windows converts to 16 kHz mono. Kept in memory. |
 | Online speech | `dictation/provider.rs` | The `Provider` interface and the tidying of answers are there. An online one would use `Windows.Web.Http`, which has multipart upload and follows the system proxy |
-| Offline engine | `dictation/local.rs` | Starts and stops whisper.cpp's own server. It speaks HTTP and not over a private pipe as planned, because that works with the official program unchanged. It listens on 127.0.0.1 only, on a port Windows picks, behind a random address; before any sound is sent, Windows is asked whether the port still belongs to that process. It writes nothing to disk. A job object ends it with Notch, however Notch ends. Closed after 3 idle minutes, when the island hides for a fullscreen app, and when dictation is turned off. Downloading it is not built (see "How the offline engine ships"). |
+| Offline engine | `dictation/local.rs` | Starts and stops whisper.cpp's own server. It speaks HTTP and not over a private pipe as planned, because that works with the official program unchanged. It listens on 127.0.0.1 only, on a port Windows picks, behind a random address; before any sound is sent, Windows is asked whether the port still belongs to that process. It writes nothing to disk. A job object ends it with Notch, however Notch ends. Closed after 3 idle minutes, when the island hides for a fullscreen app, and when dictation is turned off. Downloading it is a future plan (14c). |
 | Cleanup | `dictation/clean.rs` | Prompt and checks (section 14g) |
 | Dictionary | `dictation/dictionary.rs`, `dictation/learn.rs` | Storage and replacements; noticing corrections in other apps |
 | Paste | `dictation/paste.rs` | Through the clipboard thread in `sources/clipboard.rs`, then Ctrl+V with `SendInput` |
@@ -671,7 +689,7 @@ No new Rust dependencies were needed; everything comes from the `windows` crate 
 2. **Languages:** English and Hinglish in Latin letters are assumed.
 3. **Shortcut:** Ctrl+Shift+Space is assumed.
 4. **Fullscreen:** the island hides and frees its shortcuts there, so dictation is off in games and fullscreen video. Assumed fine for v1.
-5. **Shipping the engine:** the CUDA build is fine on the dev PC, but 1.2 GB and NVIDIA only. A Vulkan build is small and also runs on AMD, but needs the Vulkan SDK to build and a public place to host it and the converted model. The user decides.
+5. **Shipping the engine:** decided in December 2026. The person sets it up by hand with the steps in the README; an engine Notch downloads by itself is a future plan (14c).
 
 ### 14k. What is built and checked
 
@@ -694,7 +712,7 @@ Known limits:
 - Two dictations in a row get no space between them.
 - VS Code's built-in terminal looks like VS Code, so it is not treated as a terminal. Dictations are one line anyway, until cleanup adds paragraphs.
 - Only the shortcut and the on/off switch are in settings. The microphone, model and language are in `settings.json` under `dictation`, for D5.
-- The engine and models are looked for in `%LOCALAPPDATA%\dev.imadityaa12.notch\dictation`. On another PC the card says "The speech engine is not on this PC".
+- The engine and models are looked for in `%LOCALAPPDATA%\dev.imadityaa12.notch\dictation`. On a PC without them the card says "The speech engine is not on this PC"; the README has the steps to add them.
 
 ---
 

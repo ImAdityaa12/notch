@@ -21,7 +21,7 @@ See [PLAN.md](PLAN.md) for the design direction, states, animations, features an
 - **Bluetooth audio:** an alert when headphones or speakers connect or disconnect, with battery level when Windows reports it.
 - **Notifications:** new Windows notifications appear as an alert. Windows may require the packaged (MSIX) build for this; if it refuses access, settings says so.
 - **App search:** press Ctrl+K anywhere and the island turns into a search box over every app in the Start menu. Type a few letters or the initials ("vsc"), then Enter: an app that is already open comes to the front, any other starts. Ctrl+Enter starts a new window. Recent and open apps are listed first, and a pane on the right shows the chosen app. Change or turn off the shortcut in settings; it is let go while the island is hidden, so fullscreen apps keep their keys.
-- **Dictation** (early version, off until you turn it on in settings): hold Ctrl+Shift+Space in any app, wait for the wave, talk and let go. The text is pasted at the cursor. Esc cancels. The shortcut can be changed in settings, also to Ctrl+Win. Speech is turned into text on this PC and nothing is sent anywhere. It understands English and Hinglish, written in Latin letters. The speech engine is not part of the installer yet, so it works only on a PC where it has been put in place. With "Learn from corrections" on, Notch notices when you correct a word right after dictating and offers to remember it, so the next dictation gets it right.
+- **Dictation** (early version, off until you turn it on in settings): hold Ctrl+Shift+Space in any app, wait for the wave, talk and let go. The text is pasted at the cursor. Esc cancels. The shortcut can be changed in settings, also to Ctrl+Win. Speech is turned into text on this PC and nothing is sent anywhere. It understands English and Hinglish, written in Latin letters. The speech engine is not part of the installer: you add it once, see [Set up dictation](#set-up-dictation). With "Learn from corrections" on, Notch notices when you correct a word right after dictating and offers to remember it, so the next dictation gets it right.
 - **Storage cleanup:** the System tab shows "Clean up 23.4 GB". Open it for every cache on this PC with its size: npm, Yarn, pnpm, uv, pip, Cargo, Gradle, Docker build cache and unused images, Temp, shader caches, Chrome, Edge, Brave and Firefox caches, VS Code, Cursor and Windsurf caches. Only what is installed shows up. Project build folders (`node_modules`, `.next`, `target`, `venv` and others, found next to their `package.json`, `Cargo.toml` or similar) are listed per repository with how long since it changed. Flip a switch per item, or press Free all; an undo pill counts down 5 seconds before anything is deleted, then a progress bar shows what is being cleared. Each cache can be set to Auto, Ask or Never, and "Clean caches weekly" in settings cleans the Auto ones in the background. Windows Update downloads and Windows Temp sit behind one "Clean system files" admin prompt; Docker's disk can be compacted from its own button. Below 10% free space an alert offers to clean. Folders that grow fast and no rule names are reported, never deleted. Every deletion is logged to `cleanup.log` in Notch's data folder, and browser profiles, editor settings, Docker volumes, personal folders, Prefetch and the page file are never touched, whatever the catalog says.
 - **Split:** two activities at once (music and a timer, say) share the island, the second in a small bubble.
 - **Settings:** gear icon in the open island, or Settings in the tray menu. Hover or click to open, idle animation, start with Windows, and which modules show.
@@ -46,6 +46,79 @@ To use another client later, open Mail accounts and press **Change** next to "Go
 While you sign in, Google warns that it has not verified the app. That is expected, since the app is your own: choose **Advanced**, then the link to continue. A work or school account may refuse if its admin blocks outside apps; the other accounts are not affected.
 
 Sign-ins and the client secret are kept in Windows Credential Manager. Mail stays in memory and is never written to disk or to a log. Removing an account deletes its sign-in and ends Notch's access at Google.
+
+## Set up dictation
+
+Dictation turns speech into text on your own PC, with a free program (whisper.cpp) and a speech model. Neither is in the installer, so you put them in place once. After that it works offline.
+
+**1. Pick your files.** Task Manager, Performance tab, shows whether you have an NVIDIA card.
+
+| Your PC | Engine | Model for English | Text appears after |
+|---|---|---|---|
+| NVIDIA card with 4 GB or more | [whisper-cublas-12.4.0-bin-x64.zip](https://github.com/ggml-org/whisper.cpp/releases/download/v1.9.2/whisper-cublas-12.4.0-bin-x64.zip) (671 MB) | [ggml-large-v3-turbo-q5_0.bin](https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin) (574 MB) | about 0.3 s |
+| Any other PC | [whisper-bin-x64.zip](https://github.com/ggml-org/whisper.cpp/releases/download/v1.9.2/whisper-bin-x64.zip) (8 MB) | [ggml-base-q5_1.bin](https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin) (60 MB) | about 1 s |
+
+The times are for one sentence on a Ryzen 5 6600H laptop with an RTX 3050. The large model needs the NVIDIA card: without one a sentence takes about 15 seconds.
+
+**2. Make the folders.** Press Win+R, paste `%LOCALAPPDATA%\dev.imadityaa12.notch` and press Enter. Make a folder `dictation` there, with two folders in it, `engine` and `models`.
+
+**3. Put the files in.** Open the zip and copy everything from its `Release` folder into `engine`. Put the model into `models`. It should look like this:
+
+```
+dictation\
+  engine\whisper-server.exe     (and the other files next to it)
+  models\ggml-base-q5_1.bin     (or the model you picked)
+```
+
+**4. Install the [Microsoft Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe),** if you do not have it. The engine needs it.
+
+**5. Tell Notch which model you picked.**
+1. Open Notch's settings, turn on **Dictation**, then quit Notch from its tray icon.
+2. Press Win+R, paste `%APPDATA%\dev.imadityaa12.notch` and press Enter. Make a copy of `settings.json` first: if the file has a mistake in it, Notch starts with its default settings.
+3. Open `settings.json` in Notepad, find `"dictation": {` with `"model"` in it, and change only the file name: `"model": "ggml-base-q5_1.bin"`. Leave `"language": "en"` as it is.
+4. Save, and start Notch again.
+
+Now hold Ctrl+Shift+Space in any app, wait for the wave, talk and let go.
+
+### Hinglish
+
+The models above understand English, but not Hindi mixed with English. For that there are two models by Oriserve, which also do English just as well. You convert them yourself, once. You need [Python](https://www.python.org/downloads/) and steps 2 to 4 done, including the English model.
+
+Open PowerShell in an empty folder and paste this. On a PC **without** an NVIDIA card (290 MB download):
+
+```powershell
+$dictation = "$env:LOCALAPPDATA\dev.imadityaa12.notch\dictation"
+pip install numpy
+curl.exe -LO https://raw.githubusercontent.com/ImAdityaa12/notch/v0.1.11/tools/voice-test/convert-model.py
+curl.exe -LO https://huggingface.co/Oriserve/Whisper-Hindi2Hinglish-Swift/resolve/main/model.safetensors
+curl.exe -LO https://huggingface.co/Oriserve/Whisper-Hindi2Hinglish-Swift/resolve/main/vocab.json
+python convert-model.py . "$dictation\models\ggml-base-q5_1.bin" big.bin
+& "$dictation\engine\whisper-quantize.exe" big.bin "$dictation\models\ggml-hindi2hinglish-swift-q5_1.bin" q5_1
+```
+
+Then use `ggml-hindi2hinglish-swift-q5_1.bin` as the model in step 5.
+
+**With** an NVIDIA card, for the more accurate one (1.6 GB download):
+
+```powershell
+$dictation = "$env:LOCALAPPDATA\dev.imadityaa12.notch\dictation"
+pip install numpy
+curl.exe -LO https://raw.githubusercontent.com/ImAdityaa12/notch/v0.1.11/tools/voice-test/convert-model.py
+curl.exe -LO https://huggingface.co/Oriserve/Whisper-Hindi2Hinglish-Apex/resolve/main/model.safetensors
+curl.exe -LO https://huggingface.co/Oriserve/Whisper-Hindi2Hinglish-Apex/resolve/main/vocab.json
+python convert-model.py . "$dictation\models\ggml-large-v3-turbo-q5_0.bin" big.bin
+& "$dictation\engine\whisper-quantize.exe" big.bin "$dictation\models\ggml-hindi2hinglish-apex-q5_0.bin" q5_0
+```
+
+This is the model Notch looks for by default, so step 5 is only turning Dictation on. If you changed the model before, set it to `ggml-hindi2hinglish-apex-q5_0.bin`.
+
+Afterwards you can delete the folder you worked in.
+
+### If it does not work
+
+- **"The speech engine is not on this PC":** `whisper-server.exe` is not directly inside `engine`, or the model's file name differs from the one in `settings.json`. The line in settings updates after Notch restarts.
+- **"The speech engine stopped":** double-click `whisper-server.exe` in `engine`. If Windows names a missing file such as `VCRUNTIME140.dll`, do step 4.
+- **Very slow:** the large model is running without the NVIDIA card. Update the NVIDIA driver, or use the files for other PCs.
 
 ## Voice test
 
@@ -100,5 +173,5 @@ tools/voice-test/     voice test page, and the converter for speech models
 - App search after the command palettes by [aloksivastava1025](https://21st.dev/@aloksivastava1025/components/pixel-perfect-command-palette) (structure and keyboard), [emiralbayrak038](https://21st.dev/@emiralbayrak038/components/command-palette) (motion and matching) and [vovalopuh13](https://21st.dev/@vovalopuh13/components/command-palette) (the preview pane).
 - Cleanup progress after the [Progressive Flux Loader](https://21st.dev/@ruixen.ui/components/progressive-flux-loader) by Ruixen UI, and the undo countdown after the [Undo Pill](https://21st.dev/@arihantcodes_1f7b8c4d/components/undo-pill) by arihantcodes (Spectrum UI).
 - Mail list after the [Email Application](https://21st.dev/@clevision/components/shadcn-studio-email-application-01) by ShadcnStudio.
-- Speech to text by [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (MIT) with [Whisper-Hindi2Hinglish-Apex](https://huggingface.co/Oriserve/Whisper-Hindi2Hinglish-Apex) by Oriserve (Apache 2.0).
+- Speech to text by [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (MIT) with [Whisper-Hindi2Hinglish-Apex](https://huggingface.co/Oriserve/Whisper-Hindi2Hinglish-Apex) and [Swift](https://huggingface.co/Oriserve/Whisper-Hindi2Hinglish-Swift) by Oriserve (Apache 2.0).
 - Design rules from [unslop](https://github.com/heydamir/unslop) by Damir Sokolovsky.
