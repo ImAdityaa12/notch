@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use serde::Serialize;
 use windows::{
     core::{Error, HSTRING},
     Win32::{
@@ -12,10 +13,10 @@ use windows::{
             eCapture, eConsole, IAudioCaptureClient, IAudioClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
             AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_E_DEVICE_IN_USE, AUDCLNT_SHAREMODE_SHARED,
             AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
-            AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, WAVEFORMATEX, WAVE_FORMAT_PCM,
+            AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, DEVICE_STATE_ACTIVE, WAVEFORMATEX, WAVE_FORMAT_PCM,
         },
         System::{
-            Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED, STGM_READ},
+            Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED, STGM_READ},
             Threading::{CreateEventW, WaitForSingleObject},
         },
     },
@@ -52,6 +53,36 @@ impl From<Error> for MicFault {
     }
 }
 
+/// One to pick in settings.
+#[derive(Serialize, Debug)]
+pub struct Microphone {
+    /// Windows' own name for it, which stays the same.
+    pub id: String,
+    pub name: String,
+}
+
+/// The microphones that are plugged in and turned on.
+pub fn list() -> Vec<Microphone> {
+    let all = || unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        let devices = devices.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)?;
+        let mut out = Vec::new();
+        for i in 0..devices.GetCount()? {
+            let Ok(device) = devices.Item(i) else { continue };
+            let Ok(raw) = device.GetId() else { continue };
+            let id = raw.to_string();
+            CoTaskMemFree(Some(raw.0.cast()));
+            if let (Ok(id), Some(name)) = (id, name(&device)) {
+                out.push(Microphone { id, name });
+            }
+        }
+        out.sort_by_key(|m| m.name.to_lowercase());
+        windows::core::Result::Ok(out)
+    };
+    all().unwrap_or_default()
+}
+
 pub struct Recording {
     pub samples: Vec<i16>,
     /// What Windows calls the microphone.
@@ -84,14 +115,17 @@ impl Drop for Stream {
     }
 }
 
-/// Record until the listener says stop. `device` is a Windows device id, or
-/// None for the default microphone.
+/// Record until the listener says stop. `device` is a Windows device id. The
+/// default microphone is used without one, and while that one is not plugged in.
 pub fn record(device: Option<&str>, listener: &mut dyn Listener) -> Result<Recording, MicFault> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-        let device = match device {
-            Some(id) => devices.GetDevice(&HSTRING::from(id))?,
+        let picked = device
+            .and_then(|id| devices.GetDevice(&HSTRING::from(id)).ok())
+            .filter(|d| d.GetState().is_ok_and(|s| s == DEVICE_STATE_ACTIVE));
+        let device = match picked {
+            Some(device) => device,
             None => devices.GetDefaultAudioEndpoint(eCapture, eConsole)?,
         };
         let stream = Stream { client: device.Activate(CLSCTX_ALL, None)?, ready: CreateEventW(None, false, false, None)? };
@@ -310,6 +344,14 @@ mod tests {
         let start = std::time::Instant::now();
         let r = record(None, &mut ThreeSeconds).unwrap();
         println!("{}: loudest {:.5}, overall {:.5}, took {:?}", r.device, loudest(&r.samples), rms(&r.samples), start.elapsed());
+    }
+
+    /// By hand: what settings would offer.
+    /// `cargo test the_microphones -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn the_microphones() {
+        println!("{:#?}", list());
     }
 
     #[test]

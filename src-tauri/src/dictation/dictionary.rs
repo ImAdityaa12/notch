@@ -20,6 +20,8 @@ use crate::bus::publish;
 const MOST: usize = 1000;
 /// A phrase the model breaks a word into: "use effect" for "useEffect".
 pub const LONGEST: usize = 3;
+/// In letters. The same as for a correction (learn.rs).
+const LONGEST_WORD: usize = 60;
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -134,6 +136,53 @@ impl Dictionary {
             None => self.words.insert(0, Entry { word: word.to_string(), sounds_like: sounds }),
         }
         self.words.truncate(MOST);
+    }
+
+    /// Add a word by hand, or change the one written `old`. With no `sounds`,
+    /// the word itself in lower case stands for it, which puts its capitals
+    /// right. The error is for the person.
+    pub fn save(&mut self, old: Option<&str>, word: &str, sounds: &[String]) -> Result<(), &'static str> {
+        let line = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
+        // What `fix` can find: a few words with no marks around them.
+        let can_be_heard = |s: &str| s.split(' ').count() <= LONGEST && s.split(' ').all(|w| !w.is_empty() && core(w) == w);
+        let word = line(word);
+        if word.is_empty() {
+            return Err("empty");
+        }
+        if word.chars().count() > LONGEST_WORD {
+            return Err("long");
+        }
+        let mut heard: Vec<String> = Vec::new();
+        for sound in sounds.iter().map(|s| line(s).to_lowercase()).filter(|s| !s.is_empty() && *s != word) {
+            if !can_be_heard(&sound) || sound.chars().count() > LONGEST_WORD {
+                return Err("sound");
+            }
+            if !heard.contains(&sound) {
+                heard.push(sound);
+            }
+        }
+        if heard.is_empty() {
+            let lower = word.to_lowercase();
+            if lower == word || !can_be_heard(&lower) {
+                return Err("silent");
+            }
+            heard.push(lower);
+        }
+        let at = old.and_then(|old| self.words.iter().position(|e| e.word == old));
+        let taken = |e: &Entry| e.word == word || e.sounds_like.iter().any(|s| heard.contains(s));
+        if self.words.iter().enumerate().any(|(i, e)| Some(i) != at && taken(e)) {
+            return Err("taken");
+        }
+        if at.is_none() && self.words.len() >= MOST {
+            return Err("many");
+        }
+        self.ignored.retain(|(h, w)| !(*w == word && heard.contains(h)));
+        let entry = Entry { word, sounds_like: heard };
+        match at {
+            Some(i) => self.words[i] = entry,
+            None => self.words.insert(0, entry),
+        }
+        Ok(())
     }
 
     pub fn ignore(&mut self, heard: &str, word: &str) {
@@ -275,6 +324,41 @@ mod tests {
         assert!(!d.settled("jivan", "Jeevan"));
         d.remember("jivan", "JSON");
         assert!(d.ignored.is_empty());
+    }
+
+    #[test]
+    fn words_added_by_hand() {
+        let mut d = Dictionary::default();
+        let list = |s: &[&str]| s.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(d.save(None, " Claude ", &list(&["Clothe", " clod ", "", "clothe"])), Ok(()));
+        assert_eq!(d.words, [Entry { word: "Claude".into(), sounds_like: list(&["clothe", "clod"]) }]);
+        // Only its capitals.
+        assert_eq!(d.save(None, "TypeScript", &[]), Ok(()));
+        assert_eq!(d.fix("typescript, and Clod."), "TypeScript, and Claude.");
+        // A mark in the word is fine, as long as something can stand for it.
+        assert_eq!(d.save(None, "C++", &list(&["see plus plus"])), Ok(()));
+        assert_eq!(d.fix("I like see plus plus."), "I like C++.");
+
+        assert_eq!(d.save(None, "  ", &list(&["x"])), Err("empty"));
+        assert_eq!(d.save(None, &"x".repeat(61), &[]), Err("long"));
+        assert_eq!(d.save(None, "nahi", &[]), Err("silent"));
+        assert_eq!(d.save(None, "nahi", &list(&["nahi"])), Err("silent"));
+        assert_eq!(d.save(None, "C#", &[]), Err("silent"));
+        assert_eq!(d.save(None, "C", &list(&["c++"])), Err("sound"));
+        assert_eq!(d.save(None, "Long", &list(&["one two three four"])), Err("sound"));
+        assert_eq!(d.save(None, "Claude", &list(&["klod"])), Err("taken"));
+        assert_eq!(d.save(None, "Klaus", &list(&["clod"])), Err("taken"));
+        assert_eq!(d.words.len(), 3);
+    }
+
+    #[test]
+    fn a_word_can_be_changed() {
+        let mut d = dictionary(&[("toriy", "Tauri"), ("clothe", "Clawd")]);
+        d.ignore("clod", "Claude");
+        assert_eq!(d.save(Some("Clawd"), "Claude", &["clothe".into(), "clod".into()]), Ok(()));
+        assert_eq!(d.fix("clothe clod toriy"), "Claude Claude Tauri");
+        assert!(d.ignored.is_empty());
+        assert_eq!(d.words.iter().map(|e| e.word.as_str()).collect::<Vec<_>>(), ["Claude", "Tauri"]);
     }
 
     #[test]

@@ -22,7 +22,8 @@ See [PLAN.md](PLAN.md) for the design direction, states, animations, features an
 - **Notifications:** new Windows notifications appear as an alert. Windows may require the packaged (MSIX) build for this; if it refuses access, settings says so.
 - **App search:** press Ctrl+K anywhere and the island turns into a search box over every app in the Start menu. Type a few letters or the initials ("vsc"), then Enter: an app that is already open comes to the front, any other starts. Ctrl+Enter starts a new window. Recent and open apps are listed first, and a pane on the right shows the chosen app. Change or turn off the shortcut in settings; it is let go while the island is hidden, so fullscreen apps keep their keys.
 - **Dictation** (early version, off until you turn it on in settings): hold Ctrl+Shift+Space in any app, wait for the wave, talk and let go. The text is pasted at the cursor. Esc cancels. The shortcut can be changed in settings, also to Ctrl+Win. Speech is turned into text on this PC and nothing is sent anywhere. It understands English and Hinglish, written in Latin letters. The speech engine is not part of the installer: you add it once, see [Set up dictation](#set-up-dictation). With "Learn from corrections" on, Notch notices when you correct a word right after dictating and offers to remember it, so the next dictation gets it right.
-- **Cleanup, snippets, tone and edits** (part of dictation, under "Cleanup, edits and snippets" in settings):
+- **Dictation tab:** the last 20 dictations, in memory only. Click one to copy it again, or put a word right there and Notch offers to remember it. Under "Words" are the words it remembers: add names and terms by hand, change them or take them out. It shows while dictation is on.
+- **Cleanup, snippets, tone and edits** (part of dictation, under "Dictation options" in settings):
   - **Cleanup** removes "um" and "uh", and turns "at 4, no wait, 5" into "at 5". English and Hinglish.
   - **Snippets:** save a text under a name such as "my address". Dictate only that name and the text is pasted exactly as saved.
   - **Tone per app:** casual, neutral or formal for each app. English only; Hinglish stays the way you said it. All websites share the browser's tone.
@@ -79,11 +80,7 @@ dictation\
 
 **4. Install the [Microsoft Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe),** if you do not have it. The engine needs it.
 
-**5. Tell Notch which model you picked.**
-1. Open Notch's settings, turn on **Dictation**, then quit Notch from its tray icon.
-2. Press Win+R, paste `%APPDATA%\dev.imadityaa12.notch` and press Enter. Make a copy of `settings.json` first: if the file has a mistake in it, Notch starts with its default settings.
-3. Open `settings.json` in Notepad, find `"dictation": {` with `"model"` in it, and change only the file name: `"model": "ggml-base-q5_1.bin"`. Leave `"language": "en"` as it is.
-4. Save, and start Notch again.
+**5. Tell Notch which model you picked.** Open Notch's settings, turn on **Dictation**, press **Open** next to "Dictation options" and pick it next to "Speech model". The microphone can be picked there too; without that, Notch uses the Windows default.
 
 Now hold Ctrl+Shift+Space in any app, wait for the wave, talk and let go.
 
@@ -103,7 +100,7 @@ python convert-model.py . "$dictation\models\ggml-base-q5_1.bin" big.bin
 & "$dictation\engine\whisper-quantize.exe" big.bin "$dictation\models\ggml-hindi2hinglish-swift-q5_1.bin" q5_1
 ```
 
-Then use `ggml-hindi2hinglish-swift-q5_1.bin` as the model in step 5.
+Then pick "English and Hinglish, small" as the model in step 5.
 
 **With** an NVIDIA card, for the more accurate one (1.6 GB download):
 
@@ -117,7 +114,7 @@ python convert-model.py . "$dictation\models\ggml-large-v3-turbo-q5_0.bin" big.b
 & "$dictation\engine\whisper-quantize.exe" big.bin "$dictation\models\ggml-hindi2hinglish-apex-q5_0.bin" q5_0
 ```
 
-This is the model Notch looks for by default, so step 5 is only turning Dictation on. If you changed the model before, set it to `ggml-hindi2hinglish-apex-q5_0.bin`.
+This is the model Notch looks for by default, so step 5 is only turning Dictation on. If you picked another model before, pick "English and Hinglish" now.
 
 Afterwards you can delete the folder you worked in.
 
@@ -136,13 +133,15 @@ dictation\
   models\Qwen3.5-2B-Q4_K_M.gguf   (keep this name)
 ```
 
-4. Open Notch's settings and press **Open** next to "Cleanup, edits and snippets". It no longer says that the text model is missing.
+4. Open Notch's settings and press **Open** next to "Dictation options". It no longer says that the text model is missing.
 
 The model takes 5 to 15 seconds to load and closes after 10 minutes without use. So a correction in the first dictation after a pause may take about 4 seconds and still be in the text.
 
 ### If it does not work
 
-- **"The speech engine is not on this PC":** `whisper-server.exe` is not directly inside `engine`, or the model's file name differs from the one in `settings.json`. The line in settings updates after Notch restarts.
+- **"The speech engine is not on this PC":** `whisper-server.exe` is not directly inside `engine`.
+- **"No speech model is picked":** open "Dictation options" in settings and pick one next to "Speech model". The list shows the `ggml-….bin` files in `models`.
+- **"No sound from …":** another microphone is picked than the one you talk into. Change it in "Dictation options".
 - **"The speech engine stopped":** double-click `whisper-server.exe` in `engine`. If Windows names a missing file such as `VCRUNTIME140.dll`, do step 4.
 - **Very slow:** the large model is running without the NVIDIA card. Update the NVIDIA driver, or use the files for other PCs.
 
@@ -162,7 +161,7 @@ pnpm app:build    # build an installer
 
 ### Preview the design in a browser
 
-`pnpm dev`, then open `http://localhost:1420/?view=media` with sample data. The views are listed in `src/lib/demo.ts`: `idle`, `idle-recording`, `media`, `expanded`, `palette`, `launch`, `system`, `palette-timer`, `timer`, `split`, `shelf`, `shelf-empty`, `clipboard`, `settings`, `download`, `volume`, `brightness`, `charging`, `caps`, `privacy`, `alert`, `notification`, `download-done`, `device`, `cleanup`, `cleanup-pending`, `cleanup-cleaning`, `cleaning`, `storage-low`, `storage-freed`, `mail`, `mail-trouble`, `mail-empty`, `mail-setup`, `mail-connect`, `mail-built-in`, `mail-add`, `mail-accounts`, `mail-new`, `mail-several`, `dictation` with `-working`, `-done`, `-silent`, `-kept`, `-failed`, `-word`, `-word-common`, `-settings`, `-options` and `-options-no-model`, and `edit` with `-working`, `-done`, `-moved` and `-nothing`.
+`pnpm dev`, then open `http://localhost:1420/?view=media` with sample data. The views are listed in `src/lib/demo.ts`: `idle`, `idle-recording`, `media`, `expanded`, `palette`, `launch`, `system`, `palette-timer`, `timer`, `split`, `shelf`, `shelf-empty`, `clipboard`, `settings`, `download`, `volume`, `brightness`, `charging`, `caps`, `privacy`, `alert`, `notification`, `download-done`, `device`, `cleanup`, `cleanup-pending`, `cleanup-cleaning`, `cleaning`, `storage-low`, `storage-freed`, `mail`, `mail-trouble`, `mail-empty`, `mail-setup`, `mail-connect`, `mail-built-in`, `mail-add`, `mail-accounts`, `mail-new`, `mail-several`, `dictation` with `-working`, `-done`, `-silent`, `-kept`, `-failed`, `-word`, `-word-common`, `-settings`, `-options`, `-options-no-model`, `-recent`, `-recent-empty`, `-words` and `-words-empty`, and `edit` with `-working`, `-done`, `-moved` and `-nothing`.
 
 ## Structure
 

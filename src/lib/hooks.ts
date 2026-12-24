@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FocusEvent, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type FocusEvent, type PointerEvent, type RefObject } from "react";
 import { useIsland } from "../store/island";
 import { commands } from "./bridge";
 
@@ -127,8 +127,9 @@ const REFOCUS_MS = 150;
 /** Props for a text field in the island. The island window never takes
  *  focus, so keys would go to the app behind it: while the field is in use
  *  the window takes the keyboard, and gives it back after. `onLeave` runs
- *  once the field has really lost it. */
-export function useKeyboardField<T extends HTMLElement>(onLeave?: () => void) {
+ *  once the field has really lost it. With `first`, that field has the
+ *  keyboard from the start: autoFocus does nothing in a window without focus. */
+export function useKeyboardField<T extends HTMLElement>(onLeave?: () => void, first?: RefObject<T | null>) {
   const holding = useRef(false);
   const take = (el: T) => {
     if (holding.current) return;
@@ -154,6 +155,9 @@ export function useKeyboardField<T extends HTMLElement>(onLeave?: () => void) {
   };
   // The panel can close while the field is in use.
   useEffect(() => release, []);
+  useEffect(() => {
+    if (first?.current) take(first.current);
+  }, []);
   return {
     onPointerDown: (e: PointerEvent<T>) => take(e.currentTarget),
     onFocus: (e: FocusEvent<T>) => take(e.currentTarget),

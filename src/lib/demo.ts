@@ -58,6 +58,10 @@ export const VIEWS = [
   "dictation-settings",
   "dictation-options",
   "dictation-options-no-model",
+  "dictation-recent",
+  "dictation-recent-empty",
+  "dictation-words",
+  "dictation-words-empty",
   "edit",
   "edit-working",
   "edit-done",
@@ -169,6 +173,8 @@ const mail: MailState = {
     mailItem(8, 2, 60 * 50, false, "Festival Office", "Contract, signed copy attached"),
   ],
 };
+
+const demoModels = ["ggml-hindi2hinglish-apex-q5_0.bin", "ggml-large-v3-turbo-q5_0.bin", "ggml-base-q5_1.bin"];
 
 export function seedDemo() {
   const view = new URLSearchParams(location.search).get("view") ?? "idle";
@@ -350,6 +356,7 @@ export function seedDemo() {
         panel: "dictation",
         media: paused,
         writerInstalled: view === "dictation-options",
+        speech: { engine: true, models: view === "dictation-options" ? demoModels : [] },
         settings: {
           ...settings,
           modules: { ...settings.modules, dictation: true },
@@ -364,6 +371,36 @@ export function seedDemo() {
           { name: "email sign off", text: "Best regards,\nMiles" },
         ],
         remembered: [{ word: "Claude", soundsLike: ["clothe", "clod"] }, { word: "Tauri", soundsLike: ["toriy"] }],
+      });
+      break;
+    }
+    case "dictation-recent":
+    case "dictation-recent-empty":
+    case "dictation-words":
+    case "dictation-words-empty": {
+      const { settings } = useIsland.getState();
+      const empty = view.endsWith("-empty");
+      s.set({
+        open: true,
+        tab: "dictation",
+        dictationView: view.startsWith("dictation-words") ? "words" : "recent",
+        media: paused,
+        settings: { ...settings, modules: { ...settings.modules, dictation: true } },
+        recent: empty
+          ? []
+          : [
+              { id: 4, text: "Can we move the review to 5 in the evening?", atMs: now - 30_000 },
+              { id: 3, text: "Kal subah ten baje milte hain, aur tum bhi ek baar build dekh lena before the call, because the export button moved to the right and Rohan wants to check it on Thursday.", atMs: now - 6 * 60_000 },
+              { id: 2, text: "Ask clothe to write the tests.", atMs: now - 42 * 60_000 },
+              { id: 1, text: "Thanks, that works for me.", atMs: now - 3 * 3600_000 },
+            ],
+        remembered: empty
+          ? []
+          : [
+              { word: "Claude", soundsLike: ["clothe", "clod"] },
+              { word: "Tauri", soundsLike: ["toriy"] },
+              { word: "TypeScript", soundsLike: ["typescript"] },
+            ],
       });
       break;
     }

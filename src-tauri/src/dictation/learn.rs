@@ -103,6 +103,14 @@ pub fn watch(app: &AppHandle, text: &str, target: Target, go_on: impl Fn() -> bo
     }
 }
 
+/// The corrections in a dictation that was edited in the island.
+pub fn compare(app: &AppHandle, was: &str, is: &str) -> Vec<Correction> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
+    judge(app, &clean(was), &clean(is), &Speller::new())
+}
+
 /// The corrections worth asking about. One that undoes a remembered word
 /// removes it at once.
 fn judge(app: &AppHandle, was: &str, is: &str, speller: &Speller) -> Vec<Correction> {

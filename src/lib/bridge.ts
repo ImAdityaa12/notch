@@ -19,13 +19,16 @@ import {
   type MailAccount,
   type MailState,
   type Media,
+  type Microphone,
   type Notice,
   type Power,
   type Privacy,
   type QuietHours,
+  type Recent,
   type Settings,
   type ShelfItem,
   type ScreenFrame,
+  type SpeechFiles,
   type Storage,
   type Stats,
   type Wallpaper,
@@ -46,6 +49,11 @@ const demoPrograms: AppProgram[] = [
   { exe: "chrome.exe", name: "Google Chrome" },
   { exe: "notepad.exe", name: "Notepad" },
   { exe: "slack.exe", name: "Slack" },
+];
+
+const demoMicrophones: Microphone[] = [
+  { id: "a", name: "Microphone Array (Realtek(R) Audio)" },
+  { id: "b", name: "Headset (Pixel Buds Pro)" },
 ];
 
 type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] };
@@ -101,7 +109,40 @@ export const commands = {
   dictationDismiss: () => call("dictation_dismiss"),
   /** The answer to "Remember this word?". No: do not ask again. */
   dictationRemember: ({ heard, word }: WordOffer, yes: boolean) => call("dictation_remember", { heard, word, yes }),
-  dictationForget: (word: string) => call("dictation_forget", { word }),
+  dictationForget: (word: string) => {
+    const s = useIsland.getState();
+    s.set({ remembered: s.remembered.filter((w) => w.word !== word) });
+    call("dictation_forget", { word });
+  },
+  /** Add a word, or change the one written `old`. Gives back what is wrong
+   *  with it, or null. */
+  wordSave: async (old: string | null, word: string, sounds: string[]): Promise<string | null> => {
+    if (inApp) return invoke<string | null>("dictation_word_save", { old, word, sounds }).catch(() => "failed");
+    const s = useIsland.getState();
+    const heard = sounds.map((x) => x.trim().toLowerCase()).filter(Boolean);
+    const next = { word: word.trim(), soundsLike: heard.length ? heard : [word.trim().toLowerCase()] };
+    s.set({
+      remembered: old === null ? [next, ...s.remembered] : s.remembered.map((w) => (w.word === old ? next : w)),
+    });
+    return null;
+  },
+  recentCopy: (id: number) => call("recent_copy", { id }),
+  recentEdit: (id: number, text: string) => {
+    const s = useIsland.getState();
+    s.set({ recent: s.recent.map((r) => (r.id === id ? { ...r, text: text.trim() } : r)) });
+    call("recent_edit", { id, text });
+  },
+  recentDelete: (id: number) => {
+    const s = useIsland.getState();
+    s.set({ recent: s.recent.filter((r) => r.id !== id) });
+    call("recent_delete", { id });
+  },
+  recentClear: () => {
+    useIsland.getState().set({ recent: [] });
+    call("recent_clear");
+  },
+  microphones: async (): Promise<Microphone[]> =>
+    inApp ? invoke<Microphone[]>("dictation_microphones").catch(() => []) : demoMicrophones,
   /** Put the changed text in the place of the selected one. */
   dictationReplace: () => call("dictation_replace"),
   /** See again whether the engines and models are on this PC. */
@@ -558,7 +599,8 @@ const handlers: Handlers = {
   "dictation://edit-hotkey-status": (p) => store().set({ editHotkey: p as { key: string; ok: boolean } }),
   "dictation://writer": (p) => store().set({ writerInstalled: p as boolean }),
   "dictation://snippets": (p) => store().set({ snippets: p as Snippet[] }),
-  "dictation://installed": (p) => store().set({ dictationInstalled: p as boolean }),
+  "dictation://installed": (p) => store().set({ speech: p as SpeechFiles }),
+  "dictation://recent": (p) => store().set({ recent: p as Recent[] }),
   "dictation://learn": (p) => store().set({ wordOffer: p as WordOffer | null }),
   "dictation://words": (p) => store().set({ remembered: p as Remembered[] }),
   "dictation://state": (p) => store().set({ dictation: p as Dictation }),

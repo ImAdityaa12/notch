@@ -6,6 +6,7 @@ import { useNow } from "../lib/hooks";
 import { CleanupPanel } from "../modules/Cleanup";
 import { ClipboardPanel } from "../modules/Clipboard";
 import { DictationPanel } from "../modules/DictationSettings";
+import { DictationTab } from "../modules/DictationTab";
 import { HomePanel } from "../modules/Home";
 import { MailAccounts } from "../modules/mail/Accounts";
 import { InboxPanel } from "../modules/mail/Inbox";
@@ -27,6 +28,7 @@ const PANELS: Record<Tab, ComponentType> = {
   mail: InboxPanel,
   shelf: ShelfPanel,
   clipboard: ClipboardPanel,
+  dictation: DictationTab,
   system: SystemPanel,
 };
 
@@ -92,9 +94,12 @@ export function Expanded({ onHeight }: { onHeight: (h: number) => void }) {
           <TabRow tabs={tabs} active={current} onChange={go} />
         )}
         <div className="flex items-center gap-1">
-          <span className="pr-1 font-mono text-12 whitespace-nowrap text-fg-muted tabular">
-            {timeOfDay(new Date(now))}
-          </span>
+          {/* With every tab on, there is no room for the time. */}
+          {(panel !== "tabs" || tabs.length < 8) && (
+            <span className="pr-1 font-mono text-12 whitespace-nowrap text-fg-muted tabular">
+              {timeOfDay(new Date(now))}
+            </span>
+          )}
           {panel === "tabs" && <SearchButton />}
           {panel === "tabs" && <ThemeButton />}
           {panel === "tabs" && (

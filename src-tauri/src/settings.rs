@@ -86,18 +86,19 @@ pub struct Settings {
     pub dictation: Dictation,
 }
 
-/// Dictation settings. The settings view shows only the shortcut so far; the
-/// rest are here for the voice test and for D5.
+/// Dictation settings. All are in the settings view except the text model.
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Dictation {
     /// Held while talking, like "Ctrl+Shift+Space". Empty turns it off.
     pub hotkey: String,
-    /// A Windows device id. None: the default microphone.
+    /// A Windows device id. None: the default microphone, which is also used
+    /// while the picked one is not plugged in.
     pub microphone: Option<String>,
     /// The speech model's file name, in the app's `dictation/models` folder.
     pub model: String,
-    /// "auto", "en" or "hi", as Whisper names them.
+    /// "auto", "en" or "hi", as Whisper names them. Hinglish and English models
+    /// are told "en" whatever this says.
     pub language: String,
     /// Notice corrected words after a dictation. Reads the text box, so it is
     /// off until asked for.

@@ -205,6 +205,13 @@ export type Dictation = {
 export type WordOffer = { heard: string; word: string; common: boolean };
 /** A word dictation remembers, and what the speech model writes for it. */
 export type Remembered = { word: string; soundsLike: string[] };
+/** Something said a while ago. In memory only. */
+export type Recent = { id: number; text: string; atMs: number };
+/** What the Dictation tab shows. */
+export type DictationView = "recent" | "words";
+/** The speech engine and the models (by file name) that are on this PC. */
+export type SpeechFiles = { engine: boolean; models: string[] };
+export type Microphone = { id: string; name: string };
 /** Say its name alone, and its text is pasted. */
 export type Snippet = { name: string; text: string };
 export type ToneName = "casual" | "neutral" | "formal";
@@ -266,6 +273,12 @@ export type Settings = {
 /** The shortcuts are held while talking; empty is off. */
 export type DictationSettings = {
   hotkey: string;
+  /** A Windows device id. Null: the default one. */
+  microphone: string | null;
+  /** The speech model's file name. */
+  model: string;
+  /** "en", "hi" or "auto". */
+  language: string;
   learn: boolean;
   cleanup: boolean;
   snippets: boolean;
@@ -301,6 +314,9 @@ export const defaultSettings: Settings = {
   mail: { clientId: "", accounts: [], quiet: { on: false, from: "22:00", to: "07:00" } },
   dictation: {
     hotkey: "Ctrl+Shift+Space",
+    microphone: null,
+    model: "ggml-hindi2hinglish-apex-q5_0.bin",
+    language: "en",
     learn: false,
     cleanup: true,
     snippets: true,
@@ -339,7 +355,7 @@ export type Alert =
 
 type AlertInput = Alert extends infer A ? (A extends Alert ? Omit<A, "id"> : never) : never;
 
-export type Tab = "home" | "notifications" | "stats" | "mail" | "shelf" | "clipboard" | "system";
+export type Tab = "home" | "notifications" | "stats" | "mail" | "shelf" | "clipboard" | "dictation" | "system";
 
 export type Timer = {
   durationMs: number;
@@ -388,13 +404,15 @@ type State = {
   /** And for hold to edit. */
   editHotkey: { key: string; ok: boolean } | null;
   dictation: Dictation;
-  /** The speech engine and its model are on this PC. */
-  dictationInstalled: boolean;
-  /** So are the text model and its engine. */
+  /** Null until Rust has looked. */
+  speech: SpeechFiles | null;
+  /** The text model and its engine are on this PC. */
   writerInstalled: boolean;
   snippets: Snippet[];
   wordOffer: WordOffer | null;
   remembered: Remembered[];
+  recent: Recent[];
+  dictationView: DictationView;
   /** The last storage scan. */
   storage: Storage | null;
   /** Null until Rust reports, or with no account. */
@@ -473,11 +491,13 @@ export const useIsland = create<State & Actions>()((set, get) => ({
   dictationHotkey: null,
   editHotkey: null,
   dictation: { phase: "off", text: null, edit: false, request: null, reason: null, device: null, retry: false },
-  dictationInstalled: true,
+  speech: null,
   writerInstalled: false,
   snippets: [],
   wordOffer: null,
   remembered: [],
+  recent: [],
+  dictationView: "recent",
   storage: null,
   mail: null,
   cleaning: null,
@@ -601,8 +621,17 @@ export function availableTabs(s: Pick<State, "settings">): Tab[] {
   if (m.mail) tabs.push("mail");
   if (m.shelf) tabs.push("shelf");
   if (m.clipboard) tabs.push("clipboard");
+  if (m.dictation) tabs.push("dictation");
   tabs.push("system");
   return tabs;
+}
+
+/** Whether dictation can run: "engine" or "model" says what is missing. */
+export function speechReady(s: Pick<State, "speech" | "settings">): "ok" | "engine" | "model" {
+  if (!s.speech) return "ok";
+  if (!s.speech.engine) return "engine";
+  const model = s.settings.dictation.model.toLowerCase();
+  return s.speech.models.some((m) => m.toLowerCase() === model) ? "ok" : "model";
 }
 
 /** The person's choice for a cleanup rule, or its tier's default. */

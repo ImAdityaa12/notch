@@ -15,6 +15,7 @@ mod local;
 mod mic;
 mod paste;
 mod provider;
+pub mod recent;
 mod server;
 pub mod snippets;
 mod tone;
@@ -126,6 +127,7 @@ pub fn setup(app: &AppHandle) {
     tell_installed(app);
     dictionary::tell(app);
     snippets::tell(app);
+    recent::clear(app);
 }
 
 /// Turned on or off in settings.
@@ -137,6 +139,7 @@ pub fn switched(app: &AppHandle, on: bool) {
         close(app);
         WATCH.fetch_add(1, Ordering::Relaxed);
         offer(app, Vec::new());
+        recent::clear(app);
     }
 }
 
@@ -295,9 +298,9 @@ fn listen(app: &AppHandle, pressed: Instant, target: Target, combo: Combo, guard
     let edit = purpose == Purpose::Edit;
     show(app, View { edit, ..View::phase("starting") });
     let engine = Local::new(app);
-    if !engine.installed() {
+    if let Some(fault) = engine.lacks() {
         hold::release(guard, combo);
-        return flash(app, View::reason("failed", reason(Fault::Missing)), 4000);
+        return flash(app, View::reason("failed", reason(fault)), 4000);
     }
     // Loading the model can take longer than a short sentence: start now.
     engine.warm();
@@ -379,6 +382,9 @@ fn finish(app: &AppHandle, engine: &dyn Provider, work: Work) {
     let text = snippet.unwrap_or_else(|| polish(app, &settings, fixed, work.target));
     // A snippet is pasted as it was written, down to its last space.
     let paste = if said { paste::paste } else { paste::paste_exact };
+    if said {
+        recent::add(app, &text);
+    }
     match paste(&text, work.target, work.combo) {
         Ok(()) => {
             flash(app, View::phase("done"), 900);
@@ -429,7 +435,7 @@ fn rewrite(app: &AppHandle, work: Work, request: &str) {
                 *f = Some(work);
             }
             let reason = match fault {
-                Fault::Missing => "no-writer",
+                Fault::Missing | Fault::NoModel => "no-writer",
                 Fault::Slow => "slow",
                 Fault::Stopped | Fault::Refused => "writer",
             };
@@ -518,9 +524,13 @@ fn learn(app: &AppHandle, text: String, target: Target) {
         learn::watch(&app, &text, target, go_on, |found| {
             #[cfg(debug_assertions)]
             eprintln!("[dictation] corrections: {}", found.len());
-            offer(&app, found.into_iter().map(|c| Offer { heard: c.heard, word: c.word, common: c.common }).collect());
+            ask(&app, found);
         });
     });
+}
+
+fn ask(app: &AppHandle, found: Vec<learn::Correction>) {
+    offer(app, found.into_iter().map(|c| Offer { heard: c.heard, word: c.word, common: c.common }).collect());
 }
 
 /// Ask about these, instead of what was asked before.
@@ -571,9 +581,36 @@ pub fn dictation_forget(app: AppHandle, word: String) {
     dictionary::change(&app, |d| d.words.retain(|e| e.word != word));
 }
 
+/// Add a word by hand, or change the one written `old`. Gives back what is
+/// wrong with it: "empty", "long", "sound", "silent", "taken" or "many".
+#[tauri::command]
+pub fn dictation_word_save(app: AppHandle, old: Option<String>, word: String, sounds: Vec<String>) -> Option<&'static str> {
+    dictionary::change(&app, |d| d.save(old.as_deref(), &word, &sounds)).err()
+}
+
+/// A recent dictation was put right in the island: a corrected word can be
+/// remembered, as after a correction in another app.
+#[tauri::command]
+pub fn recent_edit(app: AppHandle, id: u32, text: String) {
+    let text = text.trim().to_string();
+    let Some(old) = recent::edit(&app, id, &text) else { return };
+    // The person is here now, and not in the box they dictated into.
+    WATCH.fetch_add(1, Ordering::Relaxed);
+    crate::spawn("dictation-learn", move || {
+        ask(&app, learn::compare(&app, &old, &text));
+    });
+}
+
+/// The microphones to pick from.
+#[tauri::command(async)]
+pub fn dictation_microphones() -> Vec<mic::Microphone> {
+    mic::list()
+}
+
 fn reason(fault: Fault) -> &'static str {
     match fault {
         Fault::Missing => "no-engine",
+        Fault::NoModel => "no-model",
         Fault::Stopped => "engine",
         Fault::Slow => "slow",
         Fault::Refused => "refused",

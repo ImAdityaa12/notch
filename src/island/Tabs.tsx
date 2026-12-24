@@ -7,7 +7,7 @@
 // Changes for the island header: sizes are scaled down, the name shows
 // below the item (above it is the edge of the island), and a dot under the
 // active tab slides between tabs, as under open apps in a macOS dock.
-import { Activity, Bell, Clipboard, House, Layers, Mail, SlidersHorizontal } from "lucide-react";
+import { Activity, AudioLines, Bell, Clipboard, House, Layers, Mail, SlidersHorizontal } from "lucide-react";
 import {
   AnimatePresence,
   motion,
@@ -29,6 +29,7 @@ const LABEL: Record<Tab, string> = {
   mail: "Mail",
   shelf: "Shelf",
   clipboard: "Clipboard",
+  dictation: "Dictation",
   system: "System",
 };
 
@@ -39,6 +40,7 @@ const ICON: Record<Tab, typeof House> = {
   mail: Mail,
   shelf: Layers,
   clipboard: Clipboard,
+  dictation: AudioLines,
   system: SlidersHorizontal,
 };
 

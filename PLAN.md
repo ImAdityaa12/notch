@@ -301,7 +301,7 @@ notch/
 | M5 | Fullscreen hide, settings, tray, autostart, notifications | Done. Settings view and JSON file, tray Settings / Pause / Quit, autostart through the HKCU Run key, notifications through `UserNotificationListener` (access was granted unpackaged on the dev machine; other Windows builds may need MSIX). Also mic and camera in use, Bluetooth audio connect and battery |
 | M6 | Polish and release | Not started |
 | M7 | Storage cleanup | Built (section 13). Catalog of 21 rules, project scan grouped by git repository, growth watch, never list and log in code, undo pill before every clean, flux progress bar, one admin prompt for system files, Docker disk compaction. Dry run tested on the dev PC (Node, Python, Rust, Docker installed, Docker not running). Not yet tested: a PC without Docker, Node and Python, a real system-files clean through the admin prompt, and compaction |
-| M8 | Dictation | D1, D2 and cleanup (D3) built and tried in the running app, voice test (D0) ready for the user's recordings (section 14k). Words the person corrects can be remembered (14d). The person puts the engines and models in place with the README's steps. Recent dictations (D4) and full settings (D5) not started |
+| M8 | Dictation | D1 to D5 built (section 14k), voice test (D0) ready for the user's recordings. The person puts the engines and models in place with the README's steps. Left for D6: the user's own voice, and the slow start of the laptop's microphone (14i) |
 | M9 | Personal touches | Built: tone per app, snippets and edit by voice (section 15a). Checks in 14k |
 | M10, M11 | Meeting notes, capture and recap | Planned (sections 15 and 16). Nothing built yet |
 | M12 | Mail | G1 and G2 built, two real accounts connected (section 17g). Checked so far: unit tests for token and account storage, reading changes, a stale position, no repeated alerts, one account failing and quiet hours; Google's real servers refuse a made-up client as expected; the views with sample data in a browser; and in the running app (release build) the setup form and its keyboard, the client secret going only to Credential Manager, the sign-in page opening and Cancel, an account without a sign-in, editing and removing it, and "timer 25". Not yet: new mail alerts from Gmail and opening a mail in the right account. G3 to G7 not started |
@@ -451,7 +451,7 @@ Scanning, measuring and cleaning all happen on the device. Folder paths and size
 
 Hold a shortcut in any app, talk, let go, and clean text appears at the cursor. Notch remembers the words you teach it.
 
-**Status: hold to talk (D1), speech to pasted text (D2), cleanup (D3) and remembering corrected words (14d) are built; the rest is planned.** Section 14k says what was checked and what is open. Off by default. Provider facts and prices below were read from the providers' docs in December 2026; check them again before building.
+**Status: D1 to D5 and D7 are built: hold to talk, speech to pasted text, cleanup, recent dictations and the dictionary, settings and errors, and learning in other apps.** Section 14k says what was checked and what is open. Off by default. Provider facts and prices below were read from the providers' docs in December 2026; check them again before building.
 
 ### 14a. Scope
 
@@ -571,7 +571,7 @@ So Swift is the one to offer there, and small is not worth its time.
 3. **Measure** it on the RTX 3050 and the built-in Radeon, plugged in and on battery. Use Swift on the processor when the graphics are too slow.
 4. **Host** the engine and the converted models as files of a GitHub release. The licenses (MIT, Apache 2.0) allow it with their notices.
 5. **Download** from settings when dictation is turned on: size shown first, progress, resume, a known SHA-256 for each file, and nothing put in place until it matches.
-6. **Let the person pick the models** in settings instead of in `settings.json`.
+6. ~~Let the person pick the models in settings instead of in `settings.json`.~~ Built for the speech model (D5).
 
 [Handy](https://github.com/cjpais/Handy) (MIT) is an open source offline dictation app also built with Tauri v2. Read it before D1 for its microphone, Vulkan and paste handling.
 
@@ -597,8 +597,8 @@ Do not build on `gpt-4o-transcribe`, `gpt-4o-mini-transcribe` or `whisper-1`: Op
 | Source | State | What happens |
 |---|---|---|
 | Correcting pasted text in another app | **Built** | "Remember Tauri?" with Remember and "do not ask again" |
-| Added by hand in a Dictionary list | Not built | Settings shows the remembered words and can remove them |
-| Editing a recent dictation in the island | Not built | Needs the list of recent dictations first |
+| Added by hand, under "Words" in the Dictation tab | **Built** | The word, and what Notch writes instead: up to three plain words for each, with commas between. With nothing there, the word in lower case stands for it, so "TypeScript" only gets its capitals. The same list changes and removes learned words |
+| Editing a recent dictation in the island | **Built** | The same question as after a correction in another app, and the same rules decide what to ask. It does not need "Learn from corrections", since nothing in another app is read |
 
 Correcting text in the app was planned for v1.1. The user asked for it first, so it came first.
 
@@ -630,8 +630,8 @@ Hints to the speech model were planned too, and measured in December 2026 with 1
 | **Failed** | The reason in plain words, with Retry |
 | **Edited** | The new text with Copy and Replace; stays until dismissed (section 15) |
 | **Corrected** | "Remember Tauri?", instead of "toriy". Goes away after 15 seconds |
-| **Expanded, Dictation tab** | Recent dictations (copy, edit, delete) and the Dictionary |
-| **Settings** | Built: on/off, shortcut, and a page with cleanup on/off, the edit shortcut, tone per app, snippets, learning from other apps and the remembered words. Planned: microphone, language, provider, key with a Test button |
+| **Expanded, Dictation tab** | "Recent": the last 20 (copy, edit, delete). "Words": the dictionary. Only while dictation is on. It is the eighth tab, and with all eight on the clock in the header makes room |
+| **Settings** | On/off, shortcut, and a page with the microphone, speech model, language, cleanup on/off, the edit shortcut, tone per app, snippets and learning from other apps. A provider and a key with a Test button come with the first online provider, if there is one |
 
 Listening is a new view kind that outranks everything except app search, so a notification cannot cover it. Notch's own microphone use must not raise the "microphone in use" alert, so Notch filters itself out of that list; the live dot still turns red.
 
@@ -649,9 +649,10 @@ No new Rust dependencies were needed; everything comes from the `windows` crate 
 | Cleanup | `dictation/clean.rs` | Rules, prompts and checks (section 14g) |
 | Tone, snippets, edits | `dictation/tone.rs`, `snippets.rs`, `edit.rs` | Section 15 |
 | Dictionary | `dictation/dictionary.rs`, `dictation/learn.rs` | Storage and replacements; noticing corrections in other apps |
+| Recent dictations | `dictation/recent.rs` | The last 20, in memory. A text that could not be pasted is there too. Snippets and edits by voice are not |
 | Paste | `dictation/paste.rs` | Through the clipboard thread in `sources/clipboard.rs`, then Ctrl+V with `SendInput` |
 | Key | `dictation/key.rs` | Windows Credential Manager. Never in `settings.json`, never sent to the UI, which only learns whether a key is set. |
-| UI | `modules/Dictation.tsx`, `store/island.ts`, `Island.tsx`, `demo.ts` | New views, tab and sample data |
+| UI | `modules/Dictation.tsx`, `DictationTab.tsx`, `DictationSettings.tsx`, `store/island.ts`, `Island.tsx`, `demo.ts` | New views, tab and sample data |
 
 **Default shortcut: Ctrl+Shift+Space.** It can be changed. It clashes with parameter hints in VS Code. It can also be Ctrl+Win, Alt+Win or the like, with no other key: this was thought to need a keyboard hook that runs all the time, but Windows gives such a shortcut out when it is registered once for each modifier that can go down last. Any other key pressed meanwhile cancels the dictation and goes through, so Ctrl+Win+Left still works. Combinations without Win, such as Ctrl+Shift, are refused, because they begin too many other shortcuts.
 
@@ -689,8 +690,8 @@ No new Rust dependencies were needed; everything comes from the `windows` crate 
 | D1 | Hold to talk | Holding the shortcut shows a live waveform; release gives a correct 16 kHz recording; the search shortcut still works; the microphone closes every time |
 | D2 | Speech to pasted text | Works in Notepad, Chrome, VS Code, Discord, Word and Windows Terminal; every paste rule in 14g checked by hand |
 | D3 | Cleanup | Fillers and self-corrections handled; dictated questions and commands typed, not obeyed; falls back to raw text. **Built** |
-| D4 | Dictionary and history | A saved name comes out right in new dictations; an edit in the island offers to remember the word; tests cover correction versus rewrite. **Dictionary built, history not** |
-| D5 | Settings and errors | No key, wrong key, offline, rate limit, no microphone and blocked microphone access each show a clear message |
+| D4 | Dictionary and history | A saved name comes out right in new dictations; an edit in the island offers to remember the word; tests cover correction versus rewrite. **Built** |
+| D5 | Settings and errors | Microphone, speech model and language can be picked; a missing engine, a missing model, no microphone and blocked microphone access each show a clear message. **Built.** No key, wrong key, offline and rate limit belong to an online provider, and there is none |
 | D6 | v1 release | Targets below measured; README updated |
 | D7 | Learning in other apps (built early) | Works in Notepad, Chrome and Word; password fields never read; a frozen app does not freeze Notch |
 
@@ -698,7 +699,7 @@ No new Rust dependencies were needed; everything comes from the `windows` crate 
 
 | Target | Measured in the running app, December 2026 |
 |---|---|
-| Listening within 150 ms of the press | **Missed: 450 to 640 ms** with the laptop's own microphone, 20 to 60 ms with a virtual one. Windows takes about 440 ms to set the microphone up when nothing used it in the last seconds. The wave appears only once sound arrives, so waiting for it loses nothing. Preparing the stream ahead, without opening the microphone, brought it to about 230 ms in a trial; it has to cope with devices coming and going, so it is left for D5. |
+| Listening within 150 ms of the press | **Missed: 450 to 640 ms** with the laptop's own microphone, 20 to 60 ms with a virtual one. Windows takes about 440 ms to set the microphone up when nothing used it in the last seconds. The wave appears only once sound arrives, so waiting for it loses nothing. Preparing the stream ahead, without opening the microphone, brought it to about 230 ms in a trial; it has to cope with devices coming and going, so it is left for D6. |
 | Pasted within 1.5 s of release | With cleanup: 0.4 to 0.9 s for one sentence, 0.9 to 1.2 s for 11 to 16 seconds of speech with a correction in it. The first one after starting Notch took 0.6 to 1.9 s, or 4.3 s when it needed the text model before that was loaded. Without cleanup, 4.5 s for one of 108 seconds |
 | No added CPU while not dictating | Nothing runs then: no thread, no hook, no engine. Not measured separately |
 
@@ -742,15 +743,29 @@ Cleanup and M9, checked the same way with Windows' computer voices (Ravi, Heera,
 | **Terminal** | A correction and a two-line snippet were pasted in Windows Terminal on one line each, and nothing ran by itself |
 | **Settings** | The list of open apps, a new snippet typed with the keyboard and saved. App search and clipboard history work as before; an edit's selection does not enter Notch's list. **Not checked:** Mail with a real account |
 
+D4 and D5 (in a test copy, with Windows' computer voice Zira):
+
+| Point | Result |
+|---|---|
+| **Recent** | A dictation shows up there; changing a word brought the question, Remember stored the rule, changing it back removed the rule. Empty again once dictation is turned off. **Not tried in the real app: Copy** |
+| **Words** | Added and changed by hand; a rule without a sound and a word that is already there are refused, with the reason |
+| **Typing in the island** | The form gets the keyboard, a pressed key arrives, and Cancel gives the window behind it back to the front |
+| **Microphone** | The PC's microphones are listed; one picked in settings was used (first sound after 56 ms). One that no longer exists: the Windows default was used (533 ms) |
+| **Missing model** | Says so at the press, not after talking |
+| **Time** | Pasted 815 and 914 ms after letting go, with cleanup off |
+| **Not tried** | Microphone access blocked in Windows, and a PC with no microphone: only the mapping from error to message has a test |
+
 **Only a person can check:** real voices, with real pauses, "um"s and Hinglish. The computer voices never hesitate.
 
 Known limits:
 - Two dictations in a row get no space between them.
 - VS Code's built-in terminal looks like VS Code, so it is not treated as a terminal. Dictations are one line anyway, but a snippet with several lines is pasted there as saved, and the lines could run.
-- The microphone, models and language are not in settings yet. They are in `settings.json` under `dictation`, for D5.
+- The text model cannot be picked in settings: the prompts are written for one, and only that one was measured. `textModel` in `settings.json` changes it.
+- Language can be picked only for plain Whisper models. The Hinglish ones are always told "en", whatever is set, because they write nonsense otherwise (14c).
+- While a picked microphone is not plugged in, the Windows default is used, and settings say so.
 - The text model is not kept loaded all day. When the first dictation after a pause of 10 minutes holds a correction, it waits up to 3 seconds for the model and is then pasted with only the rules applied. Seen once in the tests: pasted after 4.3 s, with the correction still in it.
 - A self-correction that is not announced ("at four at five") is left as said.
-- The engine and models are looked for in `%LOCALAPPDATA%\dev.imadityaa12.notch\dictation`. On a PC without them the card says "The speech engine is not on this PC"; the README has the steps to add them.
+- The engine and models are looked for in `%LOCALAPPDATA%\dev.imadityaa12.notch\dictation`. On a PC without them the card says which of the two is missing; the README has the steps to add them.
 
 ---
 
@@ -767,7 +782,7 @@ Known limits:
 | **Writing style** | M11 | Short, readable rules such as "no emojis" or "Hey, not Hello", suggested from repeated edits and added only when accepted |
 | **Daily recap** | M11 | Open action items, today's notes and reminders in one card at a time the person picks |
 
-Everything learned is listed in one place in settings, where it can be read, edited, deleted and switched off. It stays on the PC, apart from what an online provider needs for a single request.
+Everything learned is listed in one place, under "Words" in the Dictation tab, where it can be read, edited, deleted and switched off. It stays on the PC, apart from what an online provider needs for a single request.
 
 ### 15a. What M9 does, and its limits
 

@@ -6,7 +6,7 @@ import { commands } from "../lib/bridge";
 import { cn } from "../lib/format";
 import { useKeyboardField } from "../lib/hooks";
 import { pickIdleMedia, setIdleMedia, useIdleMedia } from "../lib/idleMedia";
-import { THEMES, useIsland, type HotkeyName, type IdleText, type Modules } from "../store/island";
+import { THEMES, speechReady, useIsland, type HotkeyName, type IdleText, type Modules } from "../store/island";
 
 const IDLE_TEXT: [IdleText, string][] = [
   ["time", "Time"],
@@ -217,7 +217,7 @@ function DictationRows() {
   const on = useIsland((s) => s.settings.modules.dictation);
   const value = useIsland((s) => s.settings.dictation.hotkey);
   const status = useIsland((s) => s.dictationHotkey);
-  const installed = useIsland((s) => s.dictationInstalled);
+  const ready = useIsland(speechReady);
   return (
     <>
       <Row label="Dictation">
@@ -230,9 +230,11 @@ function DictationRows() {
       {on && (
         <>
           <p className="-mt-1 mb-1 shrink-0 text-12 text-fg-muted">
-            {installed
+            {ready === "ok"
               ? "Hold the shortcut in any app, talk, then let go. Your speech stays on this PC"
-              : "The speech engine is not on this PC, so dictation cannot run yet"}
+              : ready === "engine"
+                ? "The speech engine is not on this PC, so dictation cannot run yet. The steps are in Notch's README"
+                : "Dictation cannot run yet: pick a speech model in the options below"}
           </p>
           <Row label="Hold to talk">
             <HotkeyField
@@ -243,7 +245,7 @@ function DictationRows() {
             />
           </Row>
           <Taken value={value} status={status} />
-          <Row label="Cleanup, edits and snippets">
+          <Row label="Dictation options">
             <Chip selected={false} onClick={() => useIsland.getState().set({ panel: "dictation" })}>
               Open
             </Chip>

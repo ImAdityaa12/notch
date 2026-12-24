@@ -126,6 +126,7 @@ const REASONS: Record<string, string> = {
   "no-writer": "The text model is not on this PC",
   writer: "The text model gave no answer",
   "no-engine": "The speech engine is not on this PC",
+  "no-model": "No speech model is picked. Pick one in settings",
   engine: "The speech engine stopped",
   slow: "It took too long",
   refused: "The speech engine gave no answer",

@@ -1,8 +1,9 @@
 //! Speech to text on this PC, with whisper.cpp's own server (MIT). How it is
 //! started and kept private is in `server.rs`.
 
-use std::{path::Path, time::Duration};
+use std::{fs, path::Path, time::Duration};
 
+use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
 use super::{
@@ -24,12 +25,21 @@ pub struct Local {
     language: String,
 }
 
+/// What is on this PC, for settings.
+#[derive(Serialize)]
+pub struct Installed {
+    pub engine: bool,
+    /// The speech models, by file name.
+    pub models: Vec<String>,
+}
+
 impl Local {
     pub fn new(app: &AppHandle) -> Self {
         let settings = crate::settings::get(app).dictation;
         let folder = app.path().app_local_data_dir().unwrap_or_default().join("dictation");
         // A file name only, never a path to somewhere else.
         let model = Path::new(&settings.model).file_name().unwrap_or_default().to_owned();
+        let language = language(&settings.model, &settings.language).to_string();
         Self {
             how: Launch {
                 program: folder.join("engine").join("whisper-server.exe"),
@@ -39,12 +49,25 @@ impl Local {
                 // It opens its port once the model is loaded.
                 ready: None,
             },
-            language: settings.language,
+            language,
         }
     }
 
-    pub fn installed(&self) -> bool {
-        self.how.installed()
+    pub fn installed(&self) -> Installed {
+        let files = self.how.model.parent().and_then(|p| fs::read_dir(p).ok()).into_iter().flatten().flatten();
+        let mut models: Vec<String> =
+            files.filter_map(|f| f.file_name().into_string().ok()).filter(|n| is_speech(n)).collect();
+        models.sort();
+        Installed { engine: self.how.program.is_file(), models }
+    }
+
+    /// Why it cannot run, if so.
+    pub fn lacks(&self) -> Option<Fault> {
+        if !self.how.program.is_file() {
+            Some(Fault::Missing)
+        } else {
+            (!self.how.model.is_file()).then_some(Fault::NoModel)
+        }
     }
 
     /// One piece, short enough for the model to hear at once.
@@ -75,6 +98,24 @@ impl Provider for Local {
             }
         }
         Ok(text)
+    }
+}
+
+/// Whether a file is a speech model, by the names whisper.cpp gives them. The
+/// folder also holds the text model, and "silero" ones only find pauses.
+fn is_speech(name: &str) -> bool {
+    let name = name.to_lowercase();
+    name.starts_with("ggml-") && name.ends_with(".bin") && !name.contains("silero")
+}
+
+/// The language to tell the model. The Hinglish ones want "en" for everything
+/// and write nonsense otherwise; the ones for English know nothing else.
+fn language<'a>(model: &str, picked: &'a str) -> &'a str {
+    let model = model.to_lowercase();
+    if model.contains("hindi2hinglish") || model.contains(".en") {
+        "en"
+    } else {
+        picked
     }
 }
 
@@ -113,6 +154,19 @@ fn request(secret: &str, wav: &[u8], language: &str) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn knows_its_models() {
+        for name in ["ggml-hindi2hinglish-apex-q5_0.bin", "ggml-base.en-q5_1.bin", "GGML-Small.bin"] {
+            assert!(is_speech(name), "{name}");
+        }
+        for name in ["Qwen3.5-2B-Q4_K_M.gguf", "ggml-silero-v5.1.2.bin", "ggml-base.bin.part", "notes.bin"] {
+            assert!(!is_speech(name), "{name}");
+        }
+        assert_eq!(language("ggml-hindi2hinglish-swift-q5_1.bin", "hi"), "en");
+        assert_eq!(language("ggml-base.en-q5_1.bin", "auto"), "en");
+        assert_eq!(language("ggml-large-v3-turbo-q5_0.bin", "hi"), "hi");
+    }
 
     #[test]
     fn the_request_is_what_the_server_reads() {

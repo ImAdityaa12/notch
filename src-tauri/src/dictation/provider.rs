@@ -4,8 +4,10 @@
 /// Why there is no text. Each has its own message for the person.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Fault {
-    /// The engine or its model is not on this PC.
+    /// The engine is not on this PC. For the text model: that, or its file.
     Missing,
+    /// The engine is there, but not the model that was picked.
+    NoModel,
     /// The engine did not start, or stopped.
     Stopped,
     /// No answer in time.
