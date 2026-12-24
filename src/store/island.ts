@@ -185,10 +185,14 @@ export type MailAccount = { email: string; name: string; color: MailColor; annou
 export type QuietHours = { on: boolean; from: string; to: string };
 
 /** What dictation shows (PLAN.md section 14e). The words are here only while
- *  they wait to be copied ("kept"). */
+ *  they wait to be copied ("kept") or looked at ("edited"). */
 export type Dictation = {
-  phase: "off" | "starting" | "listening" | "working" | "done" | "silent" | "kept" | "failed";
+  phase: "off" | "starting" | "listening" | "working" | "done" | "silent" | "kept" | "edited" | "failed";
   text: string | null;
+  /** The shortcut for changing the selected text, not the one for dictating. */
+  edit: boolean;
+  /** What was asked for, once it is known. */
+  request: string | null;
   reason: string | null;
   /** The microphone nothing was heard from. */
   device: string | null;
@@ -201,6 +205,11 @@ export type Dictation = {
 export type WordOffer = { heard: string; word: string; common: boolean };
 /** A word dictation remembers, and what the speech model writes for it. */
 export type Remembered = { word: string; soundsLike: string[] };
+/** Say its name alone, and its text is pasted. */
+export type Snippet = { name: string; text: string };
+export type ToneName = "casual" | "neutral" | "formal";
+/** An open app, by its program: "slack.exe". */
+export type AppProgram = { exe: string; name: string };
 
 /** An app from the Start menu's All apps list. */
 export type AppEntry = { id: string; name: string };
@@ -251,8 +260,18 @@ export type Settings = {
   cleanup: { choices: Record<string, Choice>; weekly: boolean; lastAuto?: number | null };
   /** Gmail accounts and the user's own Google client ID. */
   mail: { clientId: string; accounts: MailAccount[]; quiet: QuietHours };
-  /** `hotkey` is held while talking; empty is off. */
-  dictation: { hotkey: string; learn: boolean };
+  dictation: DictationSettings;
+};
+
+/** The shortcuts are held while talking; empty is off. */
+export type DictationSettings = {
+  hotkey: string;
+  learn: boolean;
+  cleanup: boolean;
+  snippets: boolean;
+  editHotkey: string;
+  /** By program. Asking for "neutral" takes an app out. */
+  tones: Record<string, { name: string; tone: ToneName }>;
 };
 
 export const defaultSettings: Settings = {
@@ -280,11 +299,18 @@ export const defaultSettings: Settings = {
   position: null,
   cleanup: { choices: {}, weekly: false },
   mail: { clientId: "", accounts: [], quiet: { on: false, from: "22:00", to: "07:00" } },
-  dictation: { hotkey: "Ctrl+Shift+Space", learn: false },
+  dictation: {
+    hotkey: "Ctrl+Shift+Space",
+    learn: false,
+    cleanup: true,
+    snippets: true,
+    editHotkey: "Alt+Win",
+    tones: {},
+  },
 };
 
 /** The shortcuts Settings can change. */
-export type HotkeyName = "palette" | "dictation";
+export type HotkeyName = "palette" | "dictation" | "edit";
 
 /** Short-lived views that replace the island's content for a moment. */
 export type TransientKind =
@@ -359,9 +385,14 @@ type State = {
   hotkey: { key: string; ok: boolean } | null;
   /** The same for hold to talk. */
   dictationHotkey: { key: string; ok: boolean } | null;
+  /** And for hold to edit. */
+  editHotkey: { key: string; ok: boolean } | null;
   dictation: Dictation;
   /** The speech engine and its model are on this PC. */
   dictationInstalled: boolean;
+  /** So are the text model and its engine. */
+  writerInstalled: boolean;
+  snippets: Snippet[];
   wordOffer: WordOffer | null;
   remembered: Remembered[];
   /** The last storage scan. */
@@ -376,9 +407,9 @@ type State = {
 
   hover: boolean;
   open: boolean;
-  /** What the open panel shows: the tabs, settings, the cleanup list, or
-   *  the mail accounts. */
-  panel: "tabs" | "settings" | "cleanup" | "mail";
+  /** What the open panel shows: the tabs, settings, the cleanup list, the
+   *  mail accounts, or what dictation does with your words. */
+  panel: "tabs" | "settings" | "cleanup" | "mail" | "dictation";
   /** App search is up. It has the keyboard while it is. */
   palette: boolean;
   launch: Launch | null;
@@ -440,8 +471,11 @@ export const useIsland = create<State & Actions>()((set, get) => ({
   settings: defaultSettings,
   hotkey: null,
   dictationHotkey: null,
-  dictation: { phase: "off", text: null, reason: null, device: null, retry: false },
+  editHotkey: null,
+  dictation: { phase: "off", text: null, edit: false, request: null, reason: null, device: null, retry: false },
   dictationInstalled: true,
+  writerInstalled: false,
+  snippets: [],
   wordOffer: null,
   remembered: [],
   storage: null,
@@ -546,7 +580,8 @@ export function pickView(s: State): View {
   if (s.palette) return { kind: "palette", bubble: null };
   const { phase } = s.dictation;
   if (phase !== "off") {
-    return { kind: phase === "kept" || phase === "failed" ? "dictation-card" : "dictation", bubble: null };
+    const card = phase === "kept" || phase === "edited" || phase === "failed";
+    return { kind: card ? "dictation-card" : "dictation", bubble: null };
   }
   // Asked right after a correction, and gone by itself soon after.
   if (s.wordOffer) return { kind: "dictation-word", bubble: null };

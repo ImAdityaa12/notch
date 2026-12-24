@@ -1,7 +1,7 @@
 // Dictation in the island (PLAN.md section 14e): listening with a live
 // waveform, working, done, and the card that stays when the text could not be
-// pasted or the speech could not be read.
-import { AudioLines, BookPlus, Check, CircleAlert, ClipboardX, MicOff, X } from "lucide-react";
+// pasted, the speech could not be read, or a changed text waits to be used.
+import { AudioLines, BookPlus, Check, CircleAlert, ClipboardX, MicOff, PenLine, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { Button, IconButton, icon } from "../island/ui";
 import { commands, onVoice } from "../lib/bridge";
@@ -11,21 +11,30 @@ import { useIsland, type Dictation, type WordOffer } from "../store/island";
 
 type Size = { w: number; h: number; r: number };
 
-/** The pill fits what it says. Kept and failed are cards, sized apart. */
-export function dictationSize(phase: Dictation["phase"]): Size {
-  const w = phase === "done" ? 124 : phase === "working" ? 144 : phase === "silent" ? 300 : 240;
+/** The pill fits what it says. Kept, edited and failed are cards, sized apart. */
+export function dictationSize({ phase, request }: Pick<Dictation, "phase" | "request">): Size {
+  const w = phase === "done" ? 124 : phase === "working" && !request ? 144 : phase === "working" || phase === "silent" ? 300 : 240;
   return { w, h: 36, r: 18 };
 }
 
 export function DictationPill() {
-  const { phase, reason, device } = useIsland((s) => s.dictation);
+  const { phase, reason, device, edit, request } = useIsland((s) => s.dictation);
   // "Microphone Array (Realtek(R) Audio)": the driver's name says little.
   const mic = device?.replace(/\s*\(.*\)$/, "");
   switch (phase) {
     case "working":
-      return <Line glyph={<AudioLines {...icon} className="text-fg-2" />}>Transcribing</Line>;
+      // What was understood, so a misheard request is seen early.
+      return request ? (
+        <Line glyph={<PenLine {...icon} className="text-fg-2" />}>{request}</Line>
+      ) : (
+        <Line glyph={<AudioLines {...icon} className="text-fg-2" />}>Transcribing</Line>
+      );
     case "done":
-      return <Line glyph={<Check {...icon} className="text-fg" />}>{reason === "learned" ? "Remembered" : "Pasted"}</Line>;
+      return (
+        <Line glyph={<Check {...icon} className="text-fg" />}>
+          {reason === "learned" ? "Remembered" : reason === "replaced" ? "Replaced" : "Pasted"}
+        </Line>
+      );
     case "silent":
       return (
         <Line glyph={<MicOff {...icon} className="text-fg-2" />}>
@@ -33,7 +42,7 @@ export function DictationPill() {
         </Line>
       );
     default:
-      return <Listening live={phase === "listening"} />;
+      return <Listening live={phase === "listening"} edit={edit} />;
   }
 }
 
@@ -50,18 +59,20 @@ const BARS = 38;
 /** Bars at rest: a dotted line. */
 const REST = 0.125;
 
-/** The dot turns red, and the time runs, once sound is really arriving. */
-function Listening({ live }: { live: boolean }) {
+/** The dot turns red, and the time runs, once sound is really arriving. A pen
+ *  says that the words change the selected text. */
+function Listening({ live, edit }: { live: boolean; edit: boolean }) {
   const now = useNow(250, live);
   const since = useRef<number | null>(null);
   if (live) since.current ??= Date.now();
   return (
     <div
       role="status"
-      aria-label={live ? "Listening" : "Starting the microphone"}
+      aria-label={live ? (edit ? "Listening for what to change" : "Listening") : "Starting the microphone"}
       className="flex h-full items-center gap-2.5 px-3"
     >
       <span className={cn("size-1.5 shrink-0 rounded-full", live ? "bg-danger" : "bg-fg-muted")} />
+      {edit && <PenLine size={14} strokeWidth={1.5} className="shrink-0 text-fg-2" aria-hidden />}
       <Voice />
       <span className="w-7 text-right font-mono text-12 text-fg-2 tabular">
         {clock(since.current ? Math.max(0, now - since.current) : 0)}
@@ -107,6 +118,13 @@ const REASONS: Record<string, string> = {
   admin: "This app runs as administrator, so Notch cannot type in it",
   keys: "A key was still held down",
   clipboard: "The clipboard was busy",
+  terminal: "Text in a terminal cannot be changed",
+  nothing: "Select some text first, then say what to change",
+  changed: "The text is not selected any more",
+  long: "That is too much text. Select about a page",
+  same: "The model changed nothing",
+  "no-writer": "The text model is not on this PC",
+  writer: "The text model gave no answer",
   "no-engine": "The speech engine is not on this PC",
   engine: "The speech engine stopped",
   slow: "It took too long",
@@ -169,15 +187,22 @@ export function WordCard({ onHeight }: { onHeight: (h: number) => void }) {
   );
 }
 
-/** Kept: the words, with Copy. Failed: the reason, with Retry when the
- *  recording is still there. */
+/** Kept: the words, with Copy. Edited: the changed text, with Replace. Failed:
+ *  the reason, with Retry when the recording is still there. */
 export function DictationCard({ onHeight }: { onHeight: (h: number) => void }) {
-  const { phase, text, reason, retry } = useIsland((s) => s.dictation);
+  const { phase, text, edit, request, reason, retry } = useIsland((s) => s.dictation);
   const ref = useRef<HTMLDivElement>(null);
   // Kept while the card leaves: by then the text is gone from the store.
-  const last = useRef({ kept: false, text: "", reason: "", retry: false });
-  if (phase === "kept" || phase === "failed") {
-    last.current = { kept: phase === "kept", text: text ?? "", reason: REASONS[reason ?? ""] ?? "", retry };
+  const last = useRef({ phase: "failed", text: "", title: "", reason: "", same: false, retry: false });
+  if (phase === "kept" || phase === "edited" || phase === "failed") {
+    last.current = {
+      phase,
+      text: text ?? "",
+      title: phase === "kept" ? "Not pasted" : phase === "edited" ? (request ?? "") : edit ? "Nothing changed" : "Dictation failed",
+      reason: REASONS[reason ?? ""] ?? (phase === "edited" ? "Nothing is replaced yet" : ""),
+      same: reason === "same",
+      retry,
+    };
   }
   const shown = last.current;
   useHeight(ref, onHeight);
@@ -186,20 +211,22 @@ export function DictationCard({ onHeight }: { onHeight: (h: number) => void }) {
     <div ref={ref} role="alert" className="flex flex-col gap-3 p-4" onClick={(e) => e.stopPropagation()}>
       <div className="flex items-center gap-3">
         <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-raised">
-          {shown.kept ? (
+          {shown.phase === "kept" ? (
             <ClipboardX {...icon} className="text-fg-2" />
+          ) : shown.phase === "edited" ? (
+            <PenLine {...icon} className="text-fg-2" />
           ) : (
             <CircleAlert {...icon} className="text-danger" />
           )}
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-14 font-medium text-fg">
-            {shown.kept ? "Not pasted" : "Dictation failed"}
+          <span title={shown.title} className="line-clamp-2 text-14 font-medium break-words text-fg">
+            {shown.title}
           </span>
           <span className="block text-13 text-fg-2">{shown.reason}</span>
         </span>
         <span className="flex shrink-0 items-center gap-1">
-          {shown.kept && (
+          {shown.phase === "kept" && (
             <Button variant="primary" onClick={act(commands.dictationCopy)}>
               Copy
             </Button>
@@ -214,10 +241,26 @@ export function DictationCard({ onHeight }: { onHeight: (h: number) => void }) {
           </IconButton>
         </span>
       </div>
-      {shown.kept && (
-        <p data-no-drag className="max-h-[84px] overflow-y-auto rounded-xl bg-raised px-3 py-2 text-13 text-fg">
+      {shown.phase !== "failed" && (
+        <p
+          data-no-drag
+          className={cn(
+            "m-0 overflow-y-auto rounded-xl bg-raised px-3 py-2 text-13 break-words whitespace-pre-wrap text-fg",
+            shown.phase === "edited" ? "max-h-[232px]" : "max-h-[84px]",
+          )}
+        >
           {shown.text}
         </p>
+      )}
+      {shown.phase === "edited" && (
+        <div className="flex justify-end gap-2">
+          <Button onClick={act(commands.dictationCopy)}>Copy</Button>
+          {!shown.same && (
+            <Button variant="primary" onClick={act(commands.dictationReplace)}>
+              Replace
+            </Button>
+          )}
+        </div>
       )}
     </div>
   );

@@ -1,8 +1,7 @@
 // Settings, inside the open island. Saved by Rust as JSON in the app's
 // config folder; "Start with Windows" is the current user's Run key.
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
-import { X } from "lucide-react";
-import { Chip, IconButton, Shortcut, Toggle, icon } from "../island/ui";
+import { Chip, Shortcut, Toggle } from "../island/ui";
 import { commands } from "../lib/bridge";
 import { cn } from "../lib/format";
 import { useKeyboardField } from "../lib/hooks";
@@ -219,7 +218,6 @@ function DictationRows() {
   const value = useIsland((s) => s.settings.dictation.hotkey);
   const status = useIsland((s) => s.dictationHotkey);
   const installed = useIsland((s) => s.dictationInstalled);
-  const learn = useIsland((s) => s.settings.dictation.learn);
   return (
     <>
       <Row label="Dictation">
@@ -245,52 +243,30 @@ function DictationRows() {
             />
           </Row>
           <Taken value={value} status={status} />
-          <Row label="Learn from corrections">
-            <Toggle
-              label="Learn from corrections"
-              checked={learn}
-              onChange={(learn) => commands.setSettings({ dictation: { learn } })}
-            />
+          <Row label="Cleanup, edits and snippets">
+            <Chip selected={false} onClick={() => useIsland.getState().set({ panel: "dictation" })}>
+              Open
+            </Chip>
           </Row>
-          <p className="-mt-1 mb-1 shrink-0 text-12 text-fg-muted">
-            Correct a word after dictating, and Notch offers to remember it. For 90 seconds it reads the text box you
-            dictated into, never a password. Nothing leaves this PC
-          </p>
-          <RememberedWords />
         </>
       )}
     </>
   );
 }
 
-/** What dictation remembers, to look at and take back. */
-function RememberedWords() {
-  const words = useIsland((s) => s.remembered);
-  if (words.length === 0) return null;
-  return (
-    <ul aria-label="Remembered words" className="mb-1 flex max-h-40 shrink-0 flex-col gap-1 overflow-y-auto">
-      {words.map(({ word, soundsLike }) => (
-        <li key={word} className="flex items-center gap-2 rounded-lg bg-raised py-0.5 pr-0.5 pl-2.5">
-          <span className="min-w-0 truncate text-13 text-fg">{word}</span>
-          <span className="min-w-0 flex-1 truncate text-12 text-fg-muted">for {soundsLike.join(", ")}</span>
-          <IconButton label={`Forget ${word}`} className="size-7" onClick={() => commands.dictationForget(word)}>
-            <X {...icon} size={14} />
-          </IconButton>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 /** Says so when Windows did not give Notch a shortcut. */
-function Taken({ value, status }: { value: string; status: { key: string; ok: boolean } | null }) {
+export function Taken({ value, status }: { value: string; status: { key: string; ok: boolean } | null }) {
   if (!value || !status || status.ok || status.key !== value) return null;
   return (
     <p className="-mt-1 mb-1 shrink-0 text-right text-12 text-fg-muted">{value} is already in use. Pick another</p>
   );
 }
 
-const DEFAULT_HOTKEY: Record<HotkeyName, string> = { palette: "Ctrl+K", dictation: "Ctrl+Shift+Space" };
+const DEFAULT_HOTKEY: Record<HotkeyName, string> = {
+  palette: "Ctrl+K",
+  dictation: "Ctrl+Shift+Space",
+  edit: "Alt+Win",
+};
 
 /** A key's name from KeyboardEvent.code, as Rust reads it back. Null for
  *  modifiers and keys a shortcut cannot use. */
@@ -333,7 +309,7 @@ const MODIFIERS = new Set(["Control", "Alt", "AltGraph", "Shift", "Meta"]);
  *  says what is missing when they are let go too early. Esc keeps the old one, Backspace
  *  turns it off. A letter alone is refused: it would take that key from
  *  every app. */
-function HotkeyField({
+export function HotkeyField({
   name: slot,
   title,
   value,
@@ -391,9 +367,9 @@ function HotkeyField({
         onKeyUp={(e) => {
           if (!recording || !MODIFIERS.has(e.key)) return;
           e.preventDefault();
-          // Hold to talk can be Ctrl+Win and the like. Without Win, as in
+          // Hold to talk and to edit can be Ctrl+Win and the like. Without Win, as in
           // Ctrl+Shift, it would be the start of too many other shortcuts.
-          if (slot === "dictation" && held.length > 1 && held.includes("Win")) return save(held.join("+"));
+          if (slot !== "palette" && held.length > 1 && held.includes("Win")) return save(held.join("+"));
           const mods = heldKeys(e);
           setHeld(mods);
           if (!mods.length && held.length) setHint("Also press a letter, Space or F key");
@@ -416,7 +392,7 @@ function HotkeyField({
           Reset
         </Chip>
       )}
-      {!recording && slot === "palette" && value === DEFAULT_HOTKEY[slot] && (
+      {!recording && slot !== "dictation" && value === DEFAULT_HOTKEY[slot] && (
         <Chip selected={false} onClick={() => save("")}>
           Turn off
         </Chip>
@@ -425,7 +401,7 @@ function HotkeyField({
   );
 }
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
+export function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex h-9 shrink-0 items-center justify-between">
       <span className="text-13 text-fg">{label}</span>

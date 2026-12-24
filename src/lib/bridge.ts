@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import {
   useIsland,
   type AppEntry,
+  type AppProgram,
   type Choice,
   type CleanProgress,
   type Clip,
@@ -11,6 +12,7 @@ import {
   type Dictation,
   type Remembered,
   type WordOffer,
+  type Snippet,
   type Download,
   type HotkeyName,
   type Mail,
@@ -38,6 +40,13 @@ function call(cmd: string, args?: Record<string, unknown>) {
   if (!inApp) return;
   invoke(cmd, args).catch(() => {});
 }
+
+/** Stand-ins for `pnpm dev` in a browser. */
+const demoPrograms: AppProgram[] = [
+  { exe: "chrome.exe", name: "Google Chrome" },
+  { exe: "notepad.exe", name: "Notepad" },
+  { exe: "slack.exe", name: "Slack" },
+];
 
 type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] };
 
@@ -68,7 +77,11 @@ export const commands = {
         ...cur,
         ...patch,
         modules: { ...cur.modules, ...patch.modules },
-        dictation: { ...cur.dictation, ...patch.dictation },
+        dictation: {
+          ...cur.dictation,
+          ...patch.dictation,
+          tones: { ...cur.dictation.tones, ...patch.dictation?.tones },
+        },
       } as Settings,
     });
     call("set_settings", { patch });
@@ -89,6 +102,29 @@ export const commands = {
   /** The answer to "Remember this word?". No: do not ask again. */
   dictationRemember: ({ heard, word }: WordOffer, yes: boolean) => call("dictation_remember", { heard, word, yes }),
   dictationForget: (word: string) => call("dictation_forget", { word }),
+  /** Put the changed text in the place of the selected one. */
+  dictationReplace: () => call("dictation_replace"),
+  /** See again whether the engines and models are on this PC. */
+  dictationCheck: () => call("dictation_check"),
+  /** The open apps a tone can be picked for. */
+  dictationApps: async (): Promise<AppProgram[]> =>
+    inApp ? invoke<AppProgram[]>("dictation_apps").catch(() => []) : demoPrograms,
+  /** Add a snippet, or change the one called `old`. Gives back what is wrong
+   *  with it, or null. */
+  snippetSave: async (old: string | null, name: string, text: string): Promise<string | null> => {
+    if (inApp) return invoke<string | null>("snippet_save", { old, name, text }).catch(() => "failed");
+    const s = useIsland.getState();
+    const next = { name: name.trim(), text };
+    s.set({
+      snippets: old === null ? [next, ...s.snippets] : s.snippets.map((x) => (x.name === old ? next : x)),
+    });
+    return null;
+  },
+  snippetDelete: (name: string) => {
+    const s = useIsland.getState();
+    s.set({ snippets: s.snippets.filter((x) => x.name !== name) });
+    call("snippet_delete", { name });
+  },
 
   shelfAdd: (paths: string[]) => call("shelf_add", { paths }),
   shelfRemove: (path: string) => {
@@ -519,6 +555,9 @@ const handlers: Handlers = {
   "apps://list": (p) => store().set({ apps: p as AppEntry[] }),
   "palette://hotkey-status": (p) => store().set({ hotkey: p as { key: string; ok: boolean } }),
   "dictation://hotkey-status": (p) => store().set({ dictationHotkey: p as { key: string; ok: boolean } }),
+  "dictation://edit-hotkey-status": (p) => store().set({ editHotkey: p as { key: string; ok: boolean } }),
+  "dictation://writer": (p) => store().set({ writerInstalled: p as boolean }),
+  "dictation://snippets": (p) => store().set({ snippets: p as Snippet[] }),
   "dictation://installed": (p) => store().set({ dictationInstalled: p as boolean }),
   "dictation://learn": (p) => store().set({ wordOffer: p as WordOffer | null }),
   "dictation://words": (p) => store().set({ remembered: p as Remembered[] }),

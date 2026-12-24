@@ -1,5 +1,6 @@
-//! Shortcuts that work from anywhere: app search (Ctrl+K) and hold to talk
-//! (Ctrl+Shift+Space), unless the user picks others in settings, or none.
+//! Shortcuts that work from anywhere: app search (Ctrl+K), hold to talk
+//! (Ctrl+Shift+Space) and hold to edit (Alt+Win), unless the user picks
+//! others in settings, or none.
 //!
 //! A hotkey registered with Windows belongs to the thread that registered
 //! it, and arrives there as a message. One thread owns them all, waits for
@@ -90,7 +91,7 @@ impl Slot {
     }
 }
 
-fn slots() -> [Slot; 2] {
+fn slots() -> [Slot; 3] {
     [
         Slot::new(1, |s| &s.palette_hotkey, "palette://hotkey-status", |app, _| {
             crate::island::take_keyboard(app);
@@ -100,13 +101,23 @@ fn slots() -> [Slot; 2] {
             2,
             |s| if s.modules.dictation { &s.dictation.hotkey } else { "" },
             "dictation://hotkey-status",
-            |app, msg| {
-                // The message carries the modifiers and the key themselves.
-                let (mods, vk) = (msg.lParam.0 as u32 & 0xFFFF, msg.lParam.0 as u32 >> 16);
-                dictation::press(app, dictation::hold::Combo { mods: HOT_KEY_MODIFIERS(mods), vk });
-            },
+            |app, msg| dictation::press(app, combo(msg), dictation::Purpose::Dictate),
+        ) },
+        Slot { alone: true, ..Slot::new(
+            3,
+            // Without the text model there is nothing to edit with, and the
+            // keys stay with the other apps.
+            |s| if s.modules.dictation && dictation::can_edit() { &s.dictation.edit_hotkey } else { "" },
+            "dictation://edit-hotkey-status",
+            |app, msg| dictation::press(app, combo(msg), dictation::Purpose::Edit),
         ) },
     ]
+}
+
+/// The message carries the modifiers and the key themselves.
+fn combo(msg: &MSG) -> dictation::hold::Combo {
+    let (mods, vk) = (msg.lParam.0 as u32 & 0xFFFF, msg.lParam.0 as u32 >> 16);
+    dictation::hold::Combo { mods: HOT_KEY_MODIFIERS(mods), vk }
 }
 
 pub fn setup(app: &AppHandle) {
@@ -298,14 +309,19 @@ mod tests {
 
     #[test]
     fn each_shortcut_has_its_own_number_and_event() {
-        let [a, b] = slots();
-        assert!(a.ids().all(|id| !b.ids().contains(&id)));
-        assert_ne!(a.event, b.event);
+        let [a, b, c] = slots();
+        for (x, y) in [(&a, &b), (&b, &c), (&a, &c)] {
+            assert!(x.ids().all(|id| !y.ids().contains(&id)));
+            assert_ne!(x.event, y.event);
+        }
         // Dictation is off until the user turns it on, and holds no keys.
         let mut s = Settings::default();
         assert_eq!((b.key)(&s), "");
         s.modules.dictation = true;
         assert_eq!((b.key)(&s), "Ctrl+Shift+Space");
+        // No text model here.
+        assert_eq!((c.key)(&s), "");
+        assert!(parse(&s.dictation.edit_hotkey, true).is_some());
         assert_eq!((a.key)(&s), "Ctrl+K");
     }
 }

@@ -1,17 +1,24 @@
 //! Dictation (PLAN.md section 14): hold a shortcut in any app, talk, let go,
-//! and the words are pasted at the cursor.
+//! and the words are pasted at the cursor, cleaned up. With a second shortcut,
+//! what is said changes the selected text.
 //!
 //! One dictation runs at a time, on a thread of its own that ends with it.
 //! The sound stays in memory and is dropped once it is text, or when a failed
 //! one is dismissed. Neither the sound nor the text is ever logged.
 
+mod clean;
 mod dictionary;
+mod edit;
 pub mod hold;
 mod learn;
 mod local;
 mod mic;
 mod paste;
 mod provider;
+mod server;
+pub mod snippets;
+mod tone;
+mod writer;
 
 use std::{
     sync::{
@@ -31,6 +38,8 @@ use self::{
     mic::{Listener, MicFault},
     paste::{Kept, Target},
     provider::{Fault, Provider},
+    tone::Tone,
+    writer::Writer,
 };
 use crate::{bus::publish, island, settings, sources::clipboard};
 
@@ -41,15 +50,23 @@ const LONGEST: usize = 5 * 60 * mic::RATE;
 /// Nothing in the recording is louder than this: nobody spoke, or the
 /// microphone is muted.
 const SILENT: f32 = 0.0003;
+/// The cleanup and the tone together get this long. Then the text is pasted as
+/// far as it is.
+const POLISH: Duration = Duration::from_secs(3);
 
 /// What the island shows.
 #[derive(Serialize, Clone, Default, PartialEq, Debug)]
 struct View {
     /// "off", "starting", "listening", "working", "done", "silent", "kept"
-    /// (not pasted, with the text) or "failed".
+    /// (not pasted, with the text), "edited" (a changed text, to look at
+    /// before it replaces the old one) or "failed".
     phase: &'static str,
-    /// Only while "kept": the words, to copy.
+    /// Only while "kept" or "edited": the words, to copy.
     text: Option<String>,
+    /// The shortcut was the one for edits.
+    edit: bool,
+    /// What was asked for, once it is known.
+    request: Option<String>,
     /// Why it was kept, failed or silent.
     reason: Option<&'static str>,
     /// The microphone nothing was heard from.
@@ -68,9 +85,27 @@ impl View {
     }
 }
 
+/// What a shortcut is for.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Purpose {
+    Dictate,
+    Edit,
+}
+
 /// A recording on its way to becoming text, kept for Retry when that fails.
 struct Work {
     samples: Vec<i16>,
+    target: Target,
+    combo: Combo,
+    /// The text to change, for an edit.
+    selected: Option<String>,
+}
+
+/// A changed text that waits to replace the old one.
+struct Edited {
+    request: String,
+    old: String,
+    new: String,
     target: Target,
     combo: Combo,
 }
@@ -82,11 +117,15 @@ static SHOWN: AtomicU32 = AtomicU32::new(0);
 static FAILED: Mutex<Option<Work>> = Mutex::new(None);
 /// The words that could not be pasted.
 static KEPT: Mutex<Option<String>> = Mutex::new(None);
+static EDITED: Mutex<Option<Edited>> = Mutex::new(None);
+/// The text model is on this PC. The shortcut for edits is held only then.
+static WRITER: AtomicBool = AtomicBool::new(false);
 
 pub fn setup(app: &AppHandle) {
     show(app, View::phase("off"));
     tell_installed(app);
     dictionary::tell(app);
+    snippets::tell(app);
 }
 
 /// Turned on or off in settings.
@@ -94,21 +133,37 @@ pub fn switched(app: &AppHandle, on: bool) {
     if on {
         tell_installed(app);
     } else {
-        local::stop();
+        rest();
         close(app);
         WATCH.fetch_add(1, Ordering::Relaxed);
         offer(app, Vec::new());
     }
 }
 
-/// Settings says so when there is no engine to use.
+/// Settings says so when there is no engine or no text model to use.
 fn tell_installed(app: &AppHandle) {
     publish(app, "dictation://installed", &Local::new(app).installed());
+    let writer = Writer::new(app).installed();
+    publish(app, "dictation://writer", &writer);
+    if WRITER.swap(writer, Ordering::Relaxed) != writer {
+        crate::hotkey::refresh();
+    }
+}
+
+pub fn can_edit() -> bool {
+    WRITER.load(Ordering::Relaxed)
+}
+
+/// Look again: the person may have just put the files there.
+#[tauri::command]
+pub fn dictation_check(app: AppHandle) {
+    tell_installed(&app);
 }
 
 /// Give the graphics memory back at once, for a game or a video.
 pub fn rest() {
     local::stop();
+    writer::stop();
 }
 
 fn show(app: &AppHandle, view: View) -> u32 {
@@ -138,6 +193,9 @@ fn forget() {
     if let Ok(mut k) = KEPT.lock() {
         k.take();
     }
+    if let Ok(mut e) = EDITED.lock() {
+        e.take();
+    }
 }
 
 /// Run on a thread of its own, unless a dictation is already going.
@@ -160,8 +218,8 @@ fn run(app: &AppHandle, work: impl FnOnce(&AppHandle) + Send + 'static) -> bool 
     true
 }
 
-/// The shortcut went down. Called on the hotkey thread, which must stay free.
-pub fn press(app: &AppHandle, combo: Combo) {
+/// A shortcut went down. Called on the hotkey thread, which must stay free.
+pub fn press(app: &AppHandle, combo: Combo, purpose: Purpose) {
     let pressed = Instant::now();
     let target = Target::front();
     if BUSY.load(Ordering::Acquire) {
@@ -177,7 +235,7 @@ pub fn press(app: &AppHandle, combo: Combo) {
     }
     // Before anything slow, so the first repeat of the key is caught.
     let guard = hold::guard(combo);
-    if !run(app, move |app| listen(app, pressed, target, combo, guard)) {
+    if !run(app, move |app| listen(app, pressed, target, combo, guard, purpose)) {
         hold::release(guard, combo);
     }
 }
@@ -202,6 +260,7 @@ fn ending(held: bool, escaped: bool, hidden: bool, samples: usize) -> Option<End
 
 struct Session<'a> {
     app: &'a AppHandle,
+    edit: bool,
     pressed: Instant,
     combo: Combo,
     end: End,
@@ -211,7 +270,7 @@ impl Listener for Session<'_> {
     fn started(&mut self) {
         #[cfg(debug_assertions)]
         eprintln!("[dictation] first sound after {:?}", self.pressed.elapsed());
-        show(self.app, View::phase("listening"));
+        show(self.app, View { edit: self.edit, ..View::phase("listening") });
     }
 
     fn level(&mut self, level: f32) {
@@ -229,11 +288,12 @@ impl Listener for Session<'_> {
     }
 }
 
-fn listen(app: &AppHandle, pressed: Instant, target: Target, combo: Combo, guard: u32) {
+fn listen(app: &AppHandle, pressed: Instant, target: Target, combo: Combo, guard: u32, purpose: Purpose) {
     forget();
     // The last dictation is over, and so is looking for corrections in it.
     WATCH.fetch_add(1, Ordering::Relaxed);
-    show(app, View::phase("starting"));
+    let edit = purpose == Purpose::Edit;
+    show(app, View { edit, ..View::phase("starting") });
     let engine = Local::new(app);
     if !engine.installed() {
         hold::release(guard, combo);
@@ -241,9 +301,13 @@ fn listen(app: &AppHandle, pressed: Instant, target: Target, combo: Combo, guard
     }
     // Loading the model can take longer than a short sentence: start now.
     engine.warm();
+    let settings = settings::get(app).dictation;
+    if edit || settings.cleanup || settings.tones.contains_key(&target.program()) {
+        Writer::new(app).warm(edit);
+    }
 
-    let mut session = Session { app, pressed, combo, end: End::Released };
-    let microphone = settings::get(app).dictation.microphone;
+    let mut session = Session { app, edit, pressed, combo, end: End::Released };
+    let microphone = settings.microphone;
     let recording = mic::record(microphone.as_deref(), &mut session);
     let held = session.pressed.elapsed();
     let end = session.end;
@@ -269,43 +333,155 @@ fn listen(app: &AppHandle, pressed: Instant, target: Target, combo: Combo, guard
         let device = Some(recording.device).filter(|d| !d.is_empty());
         return flash(app, View { device, ..View::reason("silent", "silent") }, 3000);
     }
-    finish(app, &engine, Work { samples: recording.samples, target, combo });
+    // Before anything slow, while the app is still as it was.
+    let selected = if edit {
+        show(app, View { edit, ..View::phase("working") });
+        match paste::selection(target, combo) {
+            Ok(text) if text.chars().count() > edit::MOST_CHARS => {
+                return flash(app, View { edit, ..View::reason("failed", "long") }, 4000);
+            }
+            Ok(text) => Some(text),
+            Err(why) => return flash(app, View { edit, ..View::reason("failed", kept(why)) }, 4000),
+        }
+    } else {
+        None
+    };
+    finish(app, &engine, Work { samples: recording.samples, target, combo, selected });
 }
 
-/// From a recording to pasted text.
+/// From a recording to pasted text, or to a changed one.
 fn finish(app: &AppHandle, engine: &dyn Provider, work: Work) {
-    show(app, View::phase("working"));
+    let edit = work.selected.is_some();
+    show(app, View { edit, ..View::phase("working") });
     let raw = match engine.transcribe(&work.samples) {
         Ok(raw) => raw,
         Err(fault) => {
             if let Ok(mut f) = FAILED.lock() {
                 *f = Some(work);
             }
-            show(app, View { retry: true, ..View::reason("failed", reason(fault)) });
+            show(app, View { edit, retry: true, ..View::reason("failed", reason(fault)) });
             return;
         }
     };
     let Some(text) = provider::words(&raw, mic::loudest(&work.samples)) else {
         return flash(app, View::reason("silent", "no-words"), 2000);
     };
-    let text = dictionary::read(app, |d| d.fix(&text));
-    match paste::paste(&text, work.target, work.combo) {
+    let fixed = dictionary::read(app, |d| d.fix(&text));
+    if edit {
+        return rewrite(app, work, &fixed);
+    }
+    let settings = settings::get(app).dictation;
+    let snippet = settings
+        .snippets
+        .then(|| snippets::read(app, |s| s.find(&text).or_else(|| s.find(&fixed)).map(str::to_string)))
+        .flatten();
+    let said = snippet.is_none();
+    let text = snippet.unwrap_or_else(|| polish(app, &settings, fixed, work.target));
+    // A snippet is pasted as it was written, down to its last space.
+    let paste = if said { paste::paste } else { paste::paste_exact };
+    match paste(&text, work.target, work.combo) {
         Ok(()) => {
             flash(app, View::phase("done"), 900);
-            learn(app, text, work.target);
+            if said {
+                learn(app, text, work.target);
+            }
         }
         Err(why) => {
-            let reason = match why {
-                Kept::Moved => "moved",
-                Kept::Admin => "admin",
-                Kept::Keys => "keys",
-                Kept::Clipboard => "clipboard",
-            };
             if let Ok(mut k) = KEPT.lock() {
                 *k = Some(text.clone());
             }
-            show(app, View { text: Some(text), ..View::reason("kept", reason) });
+            show(app, View { text: Some(text), ..View::reason("kept", kept(why)) });
         }
+    }
+}
+
+/// Clean the text up and give it the tone of the app, as far as the settings,
+/// the model and the time allow.
+fn polish(app: &AppHandle, settings: &settings::Dictation, mut text: String, target: Target) -> String {
+    let start = Instant::now();
+    let writer = Writer::new(app);
+    let left = || POLISH.checked_sub(start.elapsed()).filter(|l| !l.is_zero());
+    if settings.cleanup {
+        text = clean::clean(&text, |prompt, part, before| writer.write(prompt, part, before, left()?).ok());
+        text = dictionary::read(app, |d| d.fix(&text));
+    }
+    if let Some(tone) = settings.tones.get(&target.program()).and_then(|t| Tone::named(&t.tone)) {
+        let words: Vec<String> = dictionary::read(app, |d| d.words.iter().map(|e| e.word.clone()).collect());
+        let new = tone::put(&text, tone, &words, |prompt, text| writer.write(prompt, text, 0, left()?).ok());
+        text = new.unwrap_or(text);
+    }
+    #[cfg(debug_assertions)]
+    eprintln!("[dictation] cleaned up in {:?}", start.elapsed());
+    text
+}
+
+/// Change the selected text the way the person asked, and show the result.
+fn rewrite(app: &AppHandle, work: Work, request: &str) {
+    // The rules are enough here: the model understands a request with a
+    // correction in it.
+    let request = clean::clean(request, |_, _, _| None);
+    show(app, View { edit: true, request: Some(request.clone()), ..View::phase("working") });
+    let old = work.selected.clone().unwrap_or_default();
+    match edit::change(&Writer::new(app), &request, &old) {
+        Ok(new) => show_edited(app, Edited { request, old, new, target: work.target, combo: work.combo }, None),
+        Err(fault) => {
+            if let Ok(mut f) = FAILED.lock() {
+                *f = Some(work);
+            }
+            let reason = match fault {
+                Fault::Missing => "no-writer",
+                Fault::Slow => "slow",
+                Fault::Stopped | Fault::Refused => "writer",
+            };
+            show(app, View { edit: true, retry: true, ..View::reason("failed", reason) });
+        }
+    }
+}
+
+/// Show a changed text, and why it could not replace the old one.
+fn show_edited(app: &AppHandle, edited: Edited, why: Option<&'static str>) {
+    let same = edited.new.trim() == edited.old.replace("\r\n", "\n").trim();
+    let text = edited.new.trim().to_string();
+    let view = View {
+        text: Some(text.clone()),
+        edit: true,
+        request: Some(edited.request.clone()),
+        reason: why.or(same.then_some("same")),
+        ..View::phase("edited")
+    };
+    if let Ok(mut k) = KEPT.lock() {
+        *k = Some(text);
+    }
+    if let Ok(mut e) = EDITED.lock() {
+        *e = Some(edited);
+    }
+    show(app, view);
+}
+
+/// The person looked at the changed text and wants it.
+#[tauri::command]
+pub fn dictation_replace(app: AppHandle) {
+    run(&app, |app| {
+        let Some(edited) = EDITED.lock().ok().and_then(|mut e| e.take()) else { return };
+        match paste::replace(&edited.old, &edited.new, edited.target, edited.combo) {
+            Ok(()) => {
+                forget();
+                flash(app, View::reason("done", "replaced"), 900);
+            }
+            Err(why) => show_edited(app, edited, Some(kept(why))),
+        }
+    });
+}
+
+fn kept(why: Kept) -> &'static str {
+    match why {
+        Kept::Moved => "moved",
+        Kept::Admin => "admin",
+        Kept::Keys => "keys",
+        Kept::Clipboard => "clipboard",
+        Kept::Terminal => "terminal",
+        Kept::Nothing => "nothing",
+        Kept::Changed => "changed",
     }
 }
 

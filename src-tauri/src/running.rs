@@ -96,6 +96,32 @@ pub fn apps_running(ids: Vec<String>) -> Vec<String> {
         .collect()
 }
 
+/// A program with a window open: its file name in lower case, and what it
+/// calls itself.
+#[derive(serde::Serialize)]
+pub struct Program {
+    exe: String,
+    name: String,
+}
+
+/// The open apps a tone can be picked for. Apps from the Store are left out:
+/// their windows all belong to one Windows program.
+#[tauri::command(async)]
+pub fn dictation_apps() -> Vec<Program> {
+    let mut all: Vec<Program> = Vec::new();
+    for path in on_sta(windows).unwrap_or_default().into_iter().filter_map(|w| w.exe) {
+        let Some(exe) = Path::new(&path).file_name().and_then(|f| f.to_str()).map(String::from) else { continue };
+        if all.iter().any(|p| p.exe == exe) {
+            continue;
+        }
+        let name = crate::sources::stats::describe(&path)
+            .unwrap_or_else(|| exe.trim_end_matches(".exe").to_string());
+        all.push(Program { exe, name });
+    }
+    all.sort_by_key(|p| p.name.to_lowercase());
+    all
+}
+
 /// Like clicking the app on the taskbar. With `toggle` off (opening it from
 /// a notification), an app already in front stays there.
 #[tauri::command(async)]

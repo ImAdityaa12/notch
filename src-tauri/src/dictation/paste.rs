@@ -17,7 +17,7 @@ use windows::{
             PROCESS_QUERY_LIMITED_INFORMATION,
         },
         UI::{
-            Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_CONTROL, VK_INSERT, VK_SHIFT, VK_V},
+            Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_C, VK_CONTROL, VK_INSERT, VK_SHIFT, VK_V},
             WindowsAndMessaging::{GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId},
         },
     },
@@ -42,6 +42,12 @@ pub enum Kept {
     /// A key is still held.
     Keys,
     Clipboard,
+    /// For an edit: a terminal, where Ctrl+C stops the program.
+    Terminal,
+    /// Nothing is selected.
+    Nothing,
+    /// Something else is selected than before.
+    Changed,
 }
 
 /// The window that was in front when the shortcut was pressed.
@@ -85,7 +91,7 @@ impl Target {
     }
 
     /// The program's file name, in lower case.
-    fn program(&self) -> String {
+    pub fn program(&self) -> String {
         let path = unsafe {
             OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, self.process).ok().and_then(|process| {
                 let mut path = [0u16; 1024];
@@ -156,8 +162,18 @@ fn fit(text: &str, kind: Kind) -> String {
     }
 }
 
-/// Paste into the window the person was in, or say why not.
-pub fn paste(text: &str, target: Target, combo: hold::Combo) -> Result<(), Kept> {
+/// Text the person wrote or saw: every space of it, with the new lines of
+/// Windows. A terminal still gets one line.
+fn exact(text: &str, kind: Kind) -> String {
+    match kind {
+        Kind::Normal => text.replace("\r\n", "\n").replace('\n', "\r\n"),
+        _ => fit(text, kind),
+    }
+}
+
+/// Keys can be sent to the window the person was in. Says what kind it is, or
+/// why not.
+fn reach(target: Target, combo: hold::Combo) -> Result<Kind, Kept> {
     if !target.is_front() {
         return Err(Kept::Moved);
     }
@@ -165,12 +181,49 @@ pub fn paste(text: &str, target: Target, combo: hold::Combo) -> Result<(), Kept>
     if target.is_above() {
         return Err(Kept::Admin);
     }
-    let kind = kind(&target.class(), &target.program());
     // Ctrl+V with Shift still down is another shortcut.
     if !combo.wait_clear(KEYS_TIME) {
         return Err(Kept::Keys);
     }
-    if !clipboard::lend(&fit(text, kind)) {
+    Ok(kind(&target.class(), &target.program()))
+}
+
+/// Paste what was dictated into the window the person was in, or say why not.
+pub fn paste(text: &str, target: Target, combo: hold::Combo) -> Result<(), Kept> {
+    let kind = reach(target, combo)?;
+    put(&fit(text, kind), kind, target)
+}
+
+/// Paste a text exactly as it is written.
+pub fn paste_exact(text: &str, target: Target, combo: hold::Combo) -> Result<(), Kept> {
+    let kind = reach(target, combo)?;
+    put(&exact(text, kind), kind, target)
+}
+
+/// The text selected in the window the person is in.
+pub fn selection(target: Target, combo: hold::Combo) -> Result<String, Kept> {
+    if reach(target, combo)? != Kind::Normal {
+        return Err(Kept::Terminal);
+    }
+    let copy = || target.is_front() && !hold::modifiers_down() && hold::send(&[VK_CONTROL, VK_C]);
+    match clipboard::selection(copy) {
+        Ok(Some(text)) => Ok(text),
+        Ok(None) => Err(if target.is_front() { Kept::Nothing } else { Kept::Moved }),
+        Err(()) => Err(Kept::Clipboard),
+    }
+}
+
+/// Put `new` in the place of `old`, if that is what is still selected.
+pub fn replace(old: &str, new: &str, target: Target, combo: hold::Combo) -> Result<(), Kept> {
+    match selection(target, combo) {
+        Ok(now) if now == old => paste_exact(new, target, combo),
+        Ok(_) | Err(Kept::Nothing) => Err(Kept::Changed),
+        Err(why) => Err(why),
+    }
+}
+
+fn put(text: &str, kind: Kind, target: Target) -> Result<(), Kept> {
+    if !clipboard::lend(text) {
         return Err(Kept::Clipboard);
     }
     // Both can have changed in the meantime.
@@ -234,6 +287,12 @@ mod tests {
     #[test]
     fn nothing_ends_in_a_new_line() {
         assert_eq!(fit("Dear Mira,\n\nThanks.\n", Kind::Normal), "Dear Mira,\n\nThanks.");
+    }
+
+    #[test]
+    fn a_snippet_stays_as_written() {
+        assert_eq!(exact("  Best,\nMira\r\n", Kind::Normal), "  Best,\r\nMira\r\n");
+        assert_eq!(exact("cd x\nls\n", Kind::Terminal), "cd x ls");
     }
 
     #[test]

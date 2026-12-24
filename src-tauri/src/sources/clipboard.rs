@@ -7,16 +7,17 @@
 //! must be opened by a window to be written.
 //!
 //! Dictation pastes through the same window (`lend`): it puts the text there
-//! for a moment and brings back what was there before.
+//! for a moment and brings back what was there before. Edit by voice reads the
+//! selected text with it (`selection`), and brings that back too.
 
 use std::{
     collections::VecDeque,
     sync::{
-        atomic::{AtomicIsize, AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering},
         mpsc, Mutex, OnceLock,
     },
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -57,8 +58,12 @@ const WM_COPY_ITEM: u32 = WM_APP + 1;
 const WM_LEND: u32 = WM_APP + 2;
 const WM_GIVE_BACK: u32 = WM_APP + 3;
 const WM_COPY_TEXT: u32 = WM_APP + 4;
+const WM_BORROW: u32 = WM_APP + 5;
+const WM_RETURN: u32 = WM_APP + 6;
 /// Fires when an app has had time to take the pasted text.
 const GIVE_BACK_TIMER: usize = 1;
+/// Fires when an app that did not copy its selection in time will not any more.
+const LATE_TIMER: usize = 2;
 
 enum Data {
     Text(String),
@@ -192,6 +197,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             give_back_now(hwnd);
             LRESULT(0)
         }
+        WM_BORROW => {
+            borrow_now(hwnd);
+            LRESULT(0)
+        }
+        WM_RETURN => {
+            return_now(hwnd);
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == LATE_TIMER => {
+            end_late(hwnd);
+            LRESULT(0)
+        }
         WM_COPY_TEXT => {
             copy_text_now(hwnd);
             LRESULT(0)
@@ -220,6 +237,13 @@ fn format(name: PCWSTR) -> u32 {
 }
 
 fn on_change(hwnd: HWND) {
+    // The selected text, copied for an edit: not something the person copied.
+    if BORROWED.lock().is_ok_and(|b| b.is_some()) {
+        if LATE.load(Ordering::Relaxed) {
+            restore(hwnd);
+        }
+        return;
+    }
     let Some(app) = APP.get() else { return };
     if !settings::enabled(app, |m| m.clipboard) {
         return;
@@ -564,14 +588,19 @@ fn give_back_now(hwnd: HWND) {
     if !still_lent(hwnd, &before) || !open(hwnd) {
         return;
     }
+    put_back(&before.formats);
+}
+
+/// Put these on the open clipboard, and close it.
+fn put_back(formats: &[(u32, Vec<u8>)]) {
     unsafe {
         let _ = EmptyClipboard();
-        for (f, bytes) in &before.formats {
+        for (f, bytes) in formats {
             put(*f, bytes);
         }
         // Windows' own history has this item from when it was copied.
         let history = format(w!("CanIncludeInClipboardHistory"));
-        if !before.formats.is_empty() && !before.formats.iter().any(|(f, _)| *f == history) {
+        if !formats.is_empty() && !formats.iter().any(|(f, _)| *f == history) {
             put(history, &0u32.to_le_bytes());
         }
         let _ = CloseClipboard();
@@ -586,6 +615,133 @@ fn take_before() -> Option<Before> {
 fn set_before(before: Option<Before>) {
     if let Ok(mut b) = BEFORE.lock() {
         *b = before;
+    }
+}
+
+/* ---------- The selected text, for edit by voice (PLAN.md section 14g) ---------- */
+
+/// The clipboard as it was before an app was asked to copy its selection.
+static BORROWED: Mutex<Option<Before>> = Mutex::new(None);
+/// Nobody waits for that copy any more. Should it still come, it is undone.
+static LATE: AtomicBool = AtomicBool::new(false);
+static BORROW: Mutex<Option<mpsc::Sender<bool>>> = Mutex::new(None);
+static RETURN: Mutex<Option<mpsc::Sender<Option<String>>>> = Mutex::new(None);
+/// How long an app gets to copy what is selected.
+const COPY_TIME: Duration = Duration::from_millis(800);
+const LATE_MS: u32 = 1500;
+
+/// Ask the clipboard's thread, and wait for its answer.
+fn ask<T>(slot: &Mutex<Option<mpsc::Sender<T>>>, message: u32) -> Option<T> {
+    let (tx, rx) = mpsc::channel();
+    *slot.lock().ok()? = Some(tx);
+    let answer = post(message, 0).then(|| rx.recv_timeout(Duration::from_secs(3)).ok()).flatten();
+    if let Ok(mut s) = slot.lock() {
+        s.take();
+    }
+    answer
+}
+
+/// What is selected in the app in front, which `copy` tells to copy it. The
+/// clipboard is as it was afterwards. Err when the clipboard is not to be had,
+/// None when nothing is selected or it is marked as private.
+pub fn selection(copy: impl FnOnce() -> bool) -> Result<Option<String>, ()> {
+    if ask(&BORROW, WM_BORROW) != Some(true) {
+        return Err(());
+    }
+    let before = unsafe { GetClipboardSequenceNumber() };
+    let start = Instant::now();
+    if copy() {
+        while unsafe { GetClipboardSequenceNumber() } == before && start.elapsed() < COPY_TIME {
+            thread::sleep(Duration::from_millis(10));
+        }
+        // Some apps open the clipboard once for each format.
+        thread::sleep(Duration::from_millis(40));
+    }
+    ask(&RETURN, WM_RETURN).ok_or(())
+}
+
+fn borrow_now(hwnd: HWND) {
+    let Some(tx) = BORROW.lock().ok().and_then(|mut b| b.take()) else { return };
+    // A dictation just before may still have its text there.
+    give_back_now(hwnd);
+    end_late(hwnd);
+    if !open(hwnd) {
+        let _ = tx.send(false);
+        return;
+    }
+    let formats = unsafe { save() };
+    unsafe {
+        let _ = CloseClipboard();
+    }
+    let seq = unsafe { GetClipboardSequenceNumber() };
+    if let Ok(mut b) = BORROWED.lock() {
+        *b = Some(Before { formats, seq });
+    }
+    if tx.send(true).is_err() {
+        end_late(hwnd);
+    }
+}
+
+fn return_now(hwnd: HWND) {
+    let Some(tx) = RETURN.lock().ok().and_then(|mut r| r.take()) else { return };
+    let now = unsafe { GetClipboardSequenceNumber() };
+    if BORROWED.lock().is_ok_and(|b| b.as_ref().is_some_and(|b| b.seq == now)) {
+        LATE.store(true, Ordering::Relaxed);
+        unsafe { SetTimer(Some(hwnd), LATE_TIMER, LATE_MS, None) };
+        let _ = tx.send(None);
+        return;
+    }
+    let mut text = None;
+    if open(hwnd) {
+        text = match unsafe { read() } {
+            Some(Data::Text(t)) if !unsafe { is_whole_line() } => Some(t),
+            _ => None,
+        };
+        unsafe {
+            let _ = CloseClipboard();
+        }
+    }
+    restore(hwnd);
+    let _ = tx.send(text);
+}
+
+/// Code editors copy the whole line when nothing is selected, and say so.
+unsafe fn is_whole_line() -> bool {
+    unsafe {
+        if IsClipboardFormatAvailable(format(w!("VisualStudioEditorOperationsLineCutCopyClipboardTag"))).is_ok() {
+            return true;
+        }
+        let web = format(w!("Chromium Web Custom MIME Data Format"));
+        if IsClipboardFormatAvailable(web).is_err() {
+            return false;
+        }
+        GetClipboardData(web).ok().and_then(|h| global_bytes(h)).is_some_and(|b| says_whole_line(&b))
+    }
+}
+
+/// VS Code's note about a copy, as UTF-16 among other data.
+fn says_whole_line(bytes: &[u8]) -> bool {
+    let mark: Vec<u8> = "\"isFromEmptySelection\":true".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    bytes.windows(mark.len()).any(|w| w == mark)
+}
+
+/// Put the clipboard back as it was before the selection was copied.
+fn restore(hwnd: HWND) {
+    let before = BORROWED.lock().ok().and_then(|mut b| b.take());
+    end_late(hwnd);
+    let Some(before) = before else { return };
+    if open(hwnd) {
+        put_back(&before.formats);
+    }
+}
+
+fn end_late(hwnd: HWND) {
+    unsafe {
+        let _ = KillTimer(Some(hwnd), LATE_TIMER);
+    }
+    LATE.store(false, Ordering::Relaxed);
+    if let Ok(mut b) = BORROWED.lock() {
+        b.take();
     }
 }
 
@@ -663,4 +819,22 @@ fn thumbnail(dib: &[u8]) -> Option<(u32, u32, String)> {
     bmp.extend_from_slice(&[0u8; 24]);
     bmp.extend_from_slice(&pixels);
     Some((w as u32, h as u32, format!("data:image/bmp;base64,{}", STANDARD.encode(&bmp))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_copied_without_a_selection() {
+        let data = |on: bool| {
+            let json = format!("{{\"version\":1,\"isFromEmptySelection\":{on},\"mode\":\"rust\"}}");
+            let mut bytes = vec![7u8, 0, 0, 0];
+            bytes.extend(json.encode_utf16().flat_map(u16::to_le_bytes));
+            bytes
+        };
+        assert!(says_whole_line(&data(true)));
+        assert!(!says_whole_line(&data(false)));
+        assert!(!says_whole_line(&[]));
+    }
 }

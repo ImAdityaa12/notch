@@ -133,7 +133,7 @@ export function Island() {
       : view.kind === "palette"
         ? { w: EXPANDED_W, h: paletteH, r: 24 }
       : view.kind === "dictation"
-        ? dictationSize(state.dictation.phase)
+        ? dictationSize(state.dictation)
       : view.kind === "dictation-card"
         ? { w: CARD_W, h: cardH, r: 28 }
       : view.kind === "dictation-word"

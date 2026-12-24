@@ -56,6 +56,13 @@ export const VIEWS = [
   "dictation-word",
   "dictation-word-common",
   "dictation-settings",
+  "dictation-options",
+  "dictation-options-no-model",
+  "edit",
+  "edit-working",
+  "edit-done",
+  "edit-moved",
+  "edit-nothing",
 ] as const;
 
 const GB = 1024 ** 3;
@@ -297,7 +304,7 @@ export function seedDemo() {
     case "dictation-silent":
     case "dictation-kept":
     case "dictation-failed": {
-      const none = { text: null, reason: null, device: null, retry: false };
+      const none = { text: null, edit: false, request: null, reason: null, device: null, retry: false };
       const phase = view === "dictation" ? "listening" : (view.slice(10) as "working" | "done" | "silent" | "kept" | "failed");
       const more = {
         listening: {},
@@ -314,6 +321,52 @@ export function seedDemo() {
       }
       break;
     }
+    case "edit":
+    case "edit-working":
+    case "edit-done":
+    case "edit-moved":
+    case "edit-nothing": {
+      const none = { text: null, edit: true, request: null, reason: null, device: null, retry: false };
+      const done = {
+        phase: "edited" as const,
+        request: "Make this shorter and turn it into a list",
+        text: "- The build is ready\n- The export button moved to the right\n- Rohan checks it on Thursday",
+      };
+      const views = {
+        edit: { phase: "listening" as const },
+        "edit-working": { phase: "working" as const, request: done.request },
+        "edit-done": done,
+        "edit-moved": { ...done, reason: "moved" },
+        "edit-nothing": { phase: "failed" as const, reason: "nothing" },
+      };
+      s.set({ media: paused, dictation: { ...none, ...views[view] } });
+      break;
+    }
+    case "dictation-options":
+    case "dictation-options-no-model": {
+      const { settings } = useIsland.getState();
+      s.set({
+        open: true,
+        panel: "dictation",
+        media: paused,
+        writerInstalled: view === "dictation-options",
+        settings: {
+          ...settings,
+          modules: { ...settings.modules, dictation: true },
+          dictation: {
+            ...settings.dictation,
+            learn: true,
+            tones: { "outlook.exe": { name: "Outlook", tone: "formal" }, "discord.exe": { name: "Discord", tone: "casual" } },
+          },
+        },
+        snippets: [
+          { name: "my address", text: "221B Baker Street\nLondon NW1 6XE" },
+          { name: "email sign off", text: "Best regards,\nMiles" },
+        ],
+        remembered: [{ word: "Claude", soundsLike: ["clothe", "clod"] }, { word: "Tauri", soundsLike: ["toriy"] }],
+      });
+      break;
+    }
     case "dictation-word":
       s.set({ media: paused, wordOffer: { heard: "toriy", word: "Tauri", common: false } });
       break;
@@ -322,7 +375,7 @@ export function seedDemo() {
       break;
     case "dictation-settings": {
       const { settings } = useIsland.getState();
-      s.set({ open: true, panel: "settings", media: paused, settings: { ...settings, modules: { ...settings.modules, dictation: true }, dictation: { ...settings.dictation, learn: true } }, remembered: [{ word: "Claude", soundsLike: ["clothe", "clod"] }, { word: "Tauri", soundsLike: ["toriy"] }, { word: "useEffect", soundsLike: ["use effect"] }] });
+      s.set({ open: true, panel: "settings", media: paused, settings: { ...settings, modules: { ...settings.modules, dictation: true }, dictation: settings.dictation } });
       break;
     }
     case "timer":

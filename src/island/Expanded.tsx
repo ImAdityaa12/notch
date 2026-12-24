@@ -5,6 +5,7 @@ import { timeOfDay } from "../lib/format";
 import { useNow } from "../lib/hooks";
 import { CleanupPanel } from "../modules/Cleanup";
 import { ClipboardPanel } from "../modules/Clipboard";
+import { DictationPanel } from "../modules/DictationSettings";
 import { HomePanel } from "../modules/Home";
 import { MailAccounts } from "../modules/mail/Accounts";
 import { InboxPanel } from "../modules/mail/Inbox";
@@ -29,7 +30,7 @@ const PANELS: Record<Tab, ComponentType> = {
   system: SystemPanel,
 };
 
-const PANEL_TITLE = { settings: "Settings", cleanup: "Storage", mail: "Mail accounts" };
+const PANEL_TITLE = { settings: "Settings", cleanup: "Storage", mail: "Mail accounts", dictation: "Dictation" };
 
 /** The open panel. Reports its height so the island can grow to fit, which
  *  makes the height change between tabs animate instead of snap. */
@@ -68,6 +69,13 @@ export function Expanded({ onHeight }: { onHeight: (h: number) => void }) {
     set({ panel: opening ? "settings" : "tabs" });
   };
 
+  const back = () => {
+    if (panel !== "dictation") return toggleSettings();
+    // It opened from settings.
+    setDir(-1);
+    set({ panel: "settings" });
+  };
+
   const Panel = PANELS[current];
 
   return (
@@ -75,7 +83,7 @@ export function Expanded({ onHeight }: { onHeight: (h: number) => void }) {
       <div className="flex h-10 items-center justify-between">
         {panel !== "tabs" ? (
           <div className="flex items-center gap-1">
-            <IconButton label="Back" className="size-7" onClick={toggleSettings}>
+            <IconButton label="Back" className="size-7" onClick={back}>
               <ChevronLeft {...icon} />
             </IconButton>
             <span className="text-13 text-fg">{PANEL_TITLE[panel]}</span>
@@ -112,6 +120,8 @@ export function Expanded({ onHeight }: { onHeight: (h: number) => void }) {
               <CleanupPanel />
             ) : panel === "mail" ? (
               <MailAccounts />
+            ) : panel === "dictation" ? (
+              <DictationPanel />
             ) : (
               <Panel />
             )}

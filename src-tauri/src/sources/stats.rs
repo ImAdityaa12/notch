@@ -512,7 +512,7 @@ fn exe_path(pid: u32) -> Option<String> {
 }
 
 /// The FileDescription from an executable's version info.
-fn describe(path: &str) -> Option<String> {
+pub fn describe(path: &str) -> Option<String> {
     unsafe {
         let wide = HSTRING::from(path);
         let size = GetFileVersionInfoSizeW(&wide, None);

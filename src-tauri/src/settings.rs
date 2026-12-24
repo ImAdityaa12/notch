@@ -102,6 +102,27 @@ pub struct Dictation {
     /// Notice corrected words after a dictation. Reads the text box, so it is
     /// off until asked for.
     pub learn: bool,
+    /// Take out "um", put self-corrections right and add punctuation.
+    pub cleanup: bool,
+    /// The text model's file name, in the same folder. Without that file, only
+    /// the rules of the cleanup run.
+    pub text_model: String,
+    /// How texts should sound in an app, by its program ("slack.exe"). An app
+    /// that is not here gets them as they were said.
+    pub tones: BTreeMap<String, AppTone>,
+    /// Paste a snippet when its name is all that was said.
+    pub snippets: bool,
+    /// Held to change the selected text by voice. Empty turns it off.
+    pub edit_hotkey: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Default, Debug)]
+#[serde(default)]
+pub struct AppTone {
+    /// The app's name, to show while it is not running.
+    pub name: String,
+    /// "casual" or "formal".
+    pub tone: String,
 }
 
 impl Default for Dictation {
@@ -114,6 +135,11 @@ impl Default for Dictation {
             model: "ggml-hindi2hinglish-apex-q5_0.bin".into(),
             language: "en".into(),
             learn: false,
+            cleanup: true,
+            text_model: "Qwen3.5-2B-Q4_K_M.gguf".into(),
+            tones: BTreeMap::new(),
+            snippets: true,
+            edit_hotkey: "Alt+Win".into(),
         }
     }
 }
@@ -243,6 +269,8 @@ pub fn set_settings(app: AppHandle, state: State<SettingsState>, patch: Value) -
     // Accounts come and go only through signing in and removing.
     next.mail.accounts = current.mail.accounts.clone();
     next.mail.client_id = current.mail.client_id.clone();
+    // The UI cannot take an entry out of a map; it asks for "neutral".
+    next.dictation.tones.retain(|_, t| matches!(t.tone.as_str(), "casual" | "formal"));
     // `autostart` is skipped when reading, so take it from the merged value.
     next.autostart = merged["autostart"].as_bool().unwrap_or(current.autostart);
 
@@ -398,6 +426,7 @@ mod tests {
         let s: Settings = serde_json::from_str(old).unwrap();
         assert!(!s.modules.dictation && !s.dictation.learn);
         assert_eq!(s.dictation.hotkey, "Ctrl+Shift+Space");
+        assert!(s.dictation.cleanup && s.dictation.snippets && s.dictation.tones.is_empty());
         assert_eq!(s.palette_hotkey, "Alt+K");
         assert!(!s.modules.timer && s.modules.mail);
     }

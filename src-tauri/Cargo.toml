@@ -1,6 +1,6 @@
 [package]
 name = "notch"
-version = "0.1.11"
+version = "0.1.12"
 description = "A Dynamic Island for Windows laptops"
 edition = "2021"
 
