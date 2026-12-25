@@ -63,6 +63,18 @@ pub enum MicFault {
     Other,
 }
 
+impl MicFault {
+    /// As the UI knows it.
+    pub fn reason(&self) -> &'static str {
+        match self {
+            Self::None => "no-mic",
+            Self::Blocked => "mic-blocked",
+            Self::Busy => "mic-busy",
+            Self::Other => "mic",
+        }
+    }
+}
+
 impl From<Error> for MicFault {
     fn from(e: Error) -> Self {
         match e.code() {
@@ -91,10 +103,7 @@ pub fn list() -> Vec<Microphone> {
         let mut out = Vec::new();
         for i in 0..devices.GetCount()? {
             let Ok(device) = devices.Item(i) else { continue };
-            let Ok(raw) = device.GetId() else { continue };
-            let id = raw.to_string();
-            CoTaskMemFree(Some(raw.0.cast()));
-            if let (Ok(id), Some(name)) = (id, name(&device)) {
+            if let (Some(id), Some(name)) = (id(&device), name(&device)) {
                 out.push(Microphone { id, name });
             }
         }
@@ -130,9 +139,10 @@ pub trait Listener {
     fn go_on(&mut self, samples: usize) -> bool;
 }
 
-/// One way of listening to the microphone. Stops however the recording ends, so
-/// the microphone never stays open.
-struct Stream {
+/// One way of listening to the microphone, or to what the PC plays
+/// (meeting/track.rs). Stops however the recording ends, so the microphone
+/// never stays open.
+pub struct Stream {
     client: IAudioClient,
     capture: IAudioCaptureClient,
     ready: HANDLE,
@@ -155,7 +165,7 @@ impl Drop for Stream {
 impl Stream {
     /// Open the microphone and start listening. `raw`: without the driver's
     /// filters, which not every microphone allows.
-    unsafe fn open(device: &IMMDevice, raw: bool) -> windows::core::Result<Self> {
+    pub unsafe fn open(device: &IMMDevice, raw: bool) -> windows::core::Result<Self> {
         unsafe {
             let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
             if raw {
@@ -166,6 +176,15 @@ impl Stream {
                     Options: AUDCLNT_STREAMOPTIONS_RAW,
                 })?;
             }
+            let mut stream = Self::start(client, 0)?;
+            stream.rumble = raw.then(Rumble::default);
+            Ok(stream)
+        }
+    }
+
+    /// Start listening. `flags`: Windows' options, on top of the usual ones.
+    pub unsafe fn start(client: IAudioClient, flags: u32) -> windows::core::Result<Self> {
+        unsafe {
             let format = WAVEFORMATEX {
                 wFormatTag: WAVE_FORMAT_PCM as u16,
                 nChannels: 1,
@@ -179,7 +198,8 @@ impl Stream {
                 AUDCLNT_SHAREMODE_SHARED,
                 AUDCLNT_STREAMFLAGS_EVENTCALLBACK
                     | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
-                    | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+                    | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY
+                    | flags,
                 BUFFER,
                 0,
                 &format,
@@ -189,9 +209,9 @@ impl Stream {
                 capture: client.GetService()?,
                 client,
                 ready: CreateEventW(None, false, false, None)?,
-                samples: Vec::with_capacity(RATE * if raw { 2 } else { 15 }),
+                samples: Vec::new(),
                 since: 0,
-                rumble: raw.then(Rumble::default),
+                rumble: None,
             };
             stream.client.SetEventHandle(stream.ready)?;
             stream.client.Start()?;
@@ -200,50 +220,72 @@ impl Stream {
     }
 
     /// Until there is new sound, or this many milliseconds.
-    fn wait(&self, ms: u32) {
+    pub fn wait(&self, ms: u32) {
         unsafe {
             WaitForSingleObject(self.ready, ms);
         }
     }
 
-    /// Move everything that has arrived into `samples`.
-    fn drain(&mut self) -> windows::core::Result<()> {
-        let before = self.samples.len();
+    /// Hand over everything that has arrived, packet by packet, each with when
+    /// its first sample was taken: on Windows' clock, in 100 ns units.
+    pub fn packets(&mut self, mut each: impl FnMut(u64, &[i16])) -> windows::core::Result<()> {
+        let mut silence = Vec::new();
         unsafe {
             while self.capture.GetNextPacketSize()? > 0 {
                 let (mut data, mut frames, mut flags, mut taken) = (std::ptr::null_mut(), 0, 0, 0);
                 self.capture.GetBuffer(&mut data, &mut frames, &mut flags, None, Some(&mut taken))?;
-                if self.samples.is_empty() {
-                    self.since = taken;
-                }
                 if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
-                    self.samples.resize(self.samples.len() + frames as usize, 0);
+                    silence.resize(frames as usize, 0);
+                    each(taken, &silence);
                 } else {
-                    self.samples.extend_from_slice(std::slice::from_raw_parts(data.cast::<i16>(), frames as usize));
+                    each(taken, std::slice::from_raw_parts(data.cast::<i16>(), frames as usize));
                 }
                 self.capture.ReleaseBuffer(frames)?;
             }
         }
-        if let Some(rumble) = &mut self.rumble {
-            rumble.remove(&mut self.samples[before..]);
-        }
         Ok(())
+    }
+
+    /// Move everything that has arrived into `samples`.
+    fn drain(&mut self) -> windows::core::Result<()> {
+        let mut samples = std::mem::take(&mut self.samples);
+        let mut since = self.since;
+        let before = samples.len();
+        let done = self.packets(|taken, sound| {
+            if samples.is_empty() {
+                since = taken;
+            }
+            samples.extend_from_slice(sound);
+        });
+        if let Some(rumble) = &mut self.rumble {
+            rumble.remove(&mut samples[before..]);
+        }
+        (self.samples, self.since) = (samples, since);
+        done
     }
 }
 
-/// Record until the listener says stop. `device` is a Windows device id. The
-/// default microphone is used without one, and while that one is not plugged in.
-pub fn record(device: Option<&str>, listener: &mut dyn Listener) -> Result<Recording, MicFault> {
+/// The microphone with this Windows device id. The default one is used without
+/// an id, and while that one is not plugged in.
+pub fn pick(device: Option<&str>) -> windows::core::Result<IMMDevice> {
     unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
         let picked = device
             .and_then(|id| devices.GetDevice(&HSTRING::from(id)).ok())
             .filter(|d| d.GetState().is_ok_and(|s| s == DEVICE_STATE_ACTIVE));
-        let device = match picked {
-            Some(device) => device,
-            None => devices.GetDefaultAudioEndpoint(eCapture, eConsole)?,
-        };
+        match picked {
+            Some(device) => Ok(device),
+            None => devices.GetDefaultAudioEndpoint(eCapture, eConsole),
+        }
+    }
+}
+
+/// Record until the listener says stop. `device` is a Windows device id, as in
+/// `pick`.
+pub fn record(device: Option<&str>, listener: &mut dyn Listener) -> Result<Recording, MicFault> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let device = pick(device)?;
         let mut started = false;
         // Without it the start may be silent, but the recording still works.
         let mut opening = Stream::open(&device, true).ok();
@@ -255,6 +297,7 @@ pub fn record(device: Option<&str>, listener: &mut dyn Listener) -> Result<Recor
             }
         }
         let mut stream = Stream::open(&device, false)?;
+        stream.samples.reserve(RATE * 15);
         let mut joined = 0;
         let mut told = 0;
         loop {
@@ -336,9 +379,18 @@ impl Rumble {
     }
 }
 
-fn name(device: &IMMDevice) -> Option<String> {
+pub fn name(device: &IMMDevice) -> Option<String> {
     let value = unsafe { device.OpenPropertyStore(STGM_READ).ok()?.GetValue(&PKEY_Device_FriendlyName).ok()? };
     Some(value.to_string()).filter(|n| !n.is_empty())
+}
+
+pub fn id(device: &IMMDevice) -> Option<String> {
+    unsafe {
+        let raw = device.GetId().ok()?;
+        let id = raw.to_string().ok();
+        CoTaskMemFree(Some(raw.0.cast()));
+        id
+    }
 }
 
 /* ---------- About the sound ---------- */

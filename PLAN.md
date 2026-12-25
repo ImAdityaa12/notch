@@ -72,6 +72,8 @@ When several things happen at once, the store chooses what the island shows:
 4. Persistent: Now Playing, running timer, download in progress (two at once use the split state)
 5. Idle
 
+A recorded meeting (section 16) is in view all the time, whatever else is: as its own pill, as a bar with Pause and Stop on top of an open panel, card or alert, or as a bubble with the red dot and the time beside the views that are gone in a moment.
+
 ---
 
 ## 4. Design tokens (unslop, ink ramp)
@@ -184,7 +186,7 @@ The panel has a tab row (Media, Timer, Shelf, Clipboard), shown only when more t
 | Feature | Source |
 |---|---|
 | **Notifications** | `UserNotificationListener`. This needs package identity, so the app ships as MSIX or a sparse package (see risks) |
-| **Mic and camera in use** | Registry `CapabilityAccessManager\ConsentStore` "LastUsedTimeStop == 0" |
+| **Mic and camera in use** | Registry `CapabilityAccessManager\ConsentStore` "LastUsedTimeStop == 0". No longer kept up to date on the dev PC's Windows (16e): use audio sessions for the microphone |
 | **Bluetooth audio connected** | Device name and battery via `Windows.Devices.Bluetooth` |
 | **Next calendar event** | Outlook or Google Calendar, later and optional |
 
@@ -196,7 +198,7 @@ The panel has a tab row (Media, Timer, Shelf, Clipboard), shown only when more t
 
 ### Always on
 
-- Hides automatically while a fullscreen game, video or presentation runs (`SHQueryUserNotificationState`)
+- Hides automatically while a fullscreen game, video or presentation runs (`SHQueryUserNotificationState`), except while a meeting is recorded (section 16)
 - Tray icon with Settings, Pause and Quit
 - Starts with Windows (optional)
 - Settings: which modules are on, idle animation on or off, light-touch mode (click to open instead of hover)
@@ -236,7 +238,7 @@ notch/
       └─ Shelf/        Clipboard/   Notifications/
 ```
 
-**Window model.** One transparent, borderless window of a fixed size (480 × 280) at the top center of the primary display. The pill animates inside it, so the OS window never resizes, which avoids flicker. By default the window ignores the mouse. Rust watches the cursor (`GetCursorPos` at 30 Hz, only while the cursor is in the top 300px band) and turns mouse input on only when the cursor is over the pill's rectangle, which the UI reports. Everything around the pill stays click-through.
+**Window model.** One transparent, borderless window of a fixed size (480 × 520) at the top center of the primary display. The pill animates inside it, so the OS window never resizes, which avoids flicker. By default the window ignores the mouse. Rust watches the cursor (`GetCursorPos` at 30 Hz, only while the cursor is in the top 300px band) and turns mouse input on only when the cursor is over the pill's rectangle, which the UI reports. Everything around the pill stays click-through.
 
 **Events.** Rust sources push events (`media://update`, `power://plug`…) with `app.emit`. The UI sends commands back through `invoke` (`media_toggle`, `set_volume`…). The UI never polls.
 
@@ -303,7 +305,8 @@ notch/
 | M7 | Storage cleanup | Built (section 13). Catalog of 21 rules, project scan grouped by git repository, growth watch, never list and log in code, undo pill before every clean, flux progress bar, one admin prompt for system files, Docker disk compaction. Dry run tested on the dev PC (Node, Python, Rust, Docker installed, Docker not running). Not yet tested: a PC without Docker, Node and Python, a real system-files clean through the admin prompt, and compaction |
 | M8 | Dictation | D1 to D5 built (section 14k), voice test (D0) ready for the user's recordings. The person puts the engines and models in place with the README's steps. D6: the start of the microphone is fixed and the targets are measured (14i); left is the user's own voice |
 | M9 | Personal touches | Built: tone per app, snippets and edit by voice (section 15a). Checks in 14k |
-| M10, M11 | Meeting notes, capture and recap | Planned (sections 15 and 16). Nothing built yet |
+| M10 | Meeting notes | N1, the two-track recording, is built and checked with generated sound (section 16e). Not yet tried in a real Zoom, Teams or Meet call. N2 to N4 not started |
+| M11 | Capture and recap | Planned (section 15). Nothing built yet |
 | M12 | Mail | G1 and G2 built, two real accounts connected (section 17g). Checked so far: unit tests for token and account storage, reading changes, a stale position, no repeated alerts, one account failing and quiet hours; Google's real servers refuse a made-up client as expected; the views with sample data in a browser; and in the running app (release build) the setup form and its keyboard, the client secret going only to Credential Manager, the sign-in page opening and Cancel, an account without a sign-in, editing and removing it, and "timer 25". Not yet: new mail alerts from Gmail and opening a mail in the right account. G3 to G7 not started |
 
 Not built: the optional calendar module (section 7, phase 3).
@@ -830,12 +833,12 @@ Everything learned is listed in one place, under "Words" in the Dictation tab, w
 
 ## 16. Meeting notes
 
-**Status: planned, not built.** Comes after M9 and reuses the microphone, providers and dictionary from section 14.
+**Status: N1 (two-track recording) is built (16e), the rest is planned.** Reuses the microphone, engines and dictionary from section 14.
 
 ### 16a. The flow
 
 1. **Offer.** When a known call app (Zoom, Teams, Discord, or a browser with a Meet window in front) has used the microphone for 10 seconds, the island asks "Take notes?". It never records without a click, and "Never for this app" is one of the choices. A start button in the Dictation tab covers everything else.
-2. **Record.** A timer and the red live dot stay visible the whole time. A shortcut marks an important moment. Pause and Stop are one click away.
+2. **Record.** A timer and the red live dot stay visible the whole time. Pause and Stop are one click away. A shortcut that marks an important moment comes with the transcript (N2), where the mark has a place to go.
 3. **Transcribe while it runs,** in pieces of about a minute cut at pauses, so an hour-long call does not end in a long wait or one huge upload.
 4. **Summarize** at the end: a short summary, decisions, action items and open questions. Action items use the same cards as mail (section 17d). Each links to the place in the transcript it came from, so it can be checked.
 
@@ -843,11 +846,11 @@ Everything learned is listed in one place, under "Words" in the Dictation tab, w
 
 | Part | Approach |
 |---|---|
-| **You** | The microphone, as in dictation |
-| **Others** | The call app's own sound through Windows process loopback, so music and other apps stay out. Where that is unavailable, all PC sound. |
+| **You** | The microphone the call app itself uses, as Windows lists it, so the recording has the voice the others hear. Without a known call: the one picked for dictation, else the Windows default. Opened the normal way only, never "raw" as at the start of a dictation (14i): see Echo |
+| **Others** | The call app's own sound through Windows process loopback, so music and other apps stay out. Where that is unavailable (before Windows 10 version 2004), or no call is found, all PC sound. |
 | **Labels** | "You" and "Others" from the two tracks. Telling the others apart by name is not in the first version. |
-| **Echo** | Without headphones the microphone hears the others too. Drop microphone lines that repeat what "Others" just said, and suggest headphones. |
-| **Notes** | One folder per meeting in the app's data folder, with the transcript and summary as Markdown |
+| **Echo** | Without headphones the microphone hears the others too. On the laptop's own microphone Windows runs an echo filter in the normal mode, and none in raw mode, so the normal mode is used from the start; it gives 500 ms of silence first (14i). Where that is not enough: drop microphone lines that repeat what "Others" just said (N2), and suggest headphones. |
+| **Notes** | One folder per meeting in `%LOCALAPPDATA%\dev.imadityaa12.notch\meetings`. Now with the two sound files; later the transcript and summary as Markdown |
 | **Window** | A normal window, shared with the large mail view (17c, step G6): meeting list, search, transcript, summary, export. The island is too small for this. |
 | **Ask your meetings** | After the first version: questions answered from the saved transcripts, with links to the source lines |
 
@@ -855,8 +858,9 @@ Everything learned is listed in one place, under "Words" in the Dictation tab, w
 
 ### 16c. Rules
 
-- **Consent.** Many places require everyone on a call to agree to being recorded. Before the first recording Notch says so, and it offers a message to paste into the chat.
-- Audio is deleted once its piece is transcribed. A piece that fails stays in the app's data folder for a retry, and the meeting shows this.
+- **Consent.** Many places require everyone on a call to agree to being recorded. Before the first recording Notch says so, and it offers a message to paste into the chat. **Built with N1.**
+- A recording belongs to one call. When its app closes, "Others" stays silent until the same app is back or the person picks another. A recording someone forgot must not go on with the next call, where other people have not agreed.
+- Until there is a transcript (N2), audio stays until the person deletes it. After that, audio is deleted once its piece is transcribed. A piece that fails stays in the app's data folder for a retry, and the meeting shows this.
 - If Notch or the PC stops mid-call, what was transcribed so far is kept.
 - Transcripts stay until deleted, with an optional "delete after 30 days".
 - The summary may only state what the transcript says. When no owner or date was named, it leaves that blank.
@@ -865,10 +869,62 @@ Everything learned is listed in one place, under "Words" in the Dictation tab, w
 
 | # | Step | Done when |
 |---|---|---|
-| N1 | Two-track recording | A test call in Zoom, Teams and Meet gives separate, clean "You" and "Others" audio |
+| N1 | Two-track recording | A test call in Zoom, Teams and Meet gives separate, clean "You" and "Others" audio. **Built, checked with generated sound (16e). The real calls are for the user** |
 | N2 | Live transcript | An hour-long call is transcribed while it runs without slowing the call; a crash loses at most a minute or two |
 | N3 | Summary and window | Summary, decisions and action items link to the transcript; search works |
-| N4 | Offer and consent | The offer appears for real calls and not for voice notes or games |
+| N4 | Offer | The offer appears for real calls and not for voice notes or games. Use the audio sessions (`meeting/calls.rs`), not the registry: see 16e. Consent is done (N1) |
+
+### 16e. What is built and checked (N1)
+
+| Part | Where | Approach |
+|---|---|---|
+| Who is in a call | `meeting/calls.rs` | Windows' audio sessions: which process has a microphone open or plays sound. Processes that belong together count as one app. Order: Zoom, Teams and other meeting apps, then chat apps, then browsers. An unknown app counts only when it also plays sound |
+| One app's sound | `meeting/loopback.rs` | Process loopback for one app, or for everything except Notch; one loudspeaker's loopback on an old Windows |
+| A track | `meeting/track.rs` | A thread per side, writing a WAV file (16 kHz, mono, 115 MB per hour) that is complete every second, and safe from a power cut every 10. Sound is placed by Windows' own time stamps, so the same second is at the same place in both files |
+| The recording | `meeting/mod.rs` | Start, pause, stop, follow the call, list and delete |
+| Island | `modules/Meeting.tsx` | The bar, the bubble, and "Meetings" in the Dictation tab with the consent notice |
+
+**Decisions**
+- **Fullscreen:** calls often fill the screen, so a recording keeps the island in view instead of being cancelled as a dictation is. Above a game that takes the whole display for itself, Windows shows nothing, but the recording goes on.
+- **Pause in the tray** pauses the recording too: nothing is recorded unseen. It stays paused until the person resumes it. **Quit** ends it and closes the files first.
+- **Sleep** pauses it. **4 hours** end it: it was forgotten.
+- In a pause the microphone is closed, so Windows' own sign goes out as well.
+- A change of microphone in the call app, or of the Windows default, is followed within 2 seconds.
+
+**Measured on the dev PC** (Windows 11 build 26300)
+
+| Point | Result |
+|---|---|
+| **Process loopback** | Opens in about 1 ms, first sound after 10 to 20 ms, no gaps. Two apps playing at once: nothing of the other one is heard |
+| **It covers less than Windows says** | Only the process and the ones it started itself, not the ones those started. Teams draws its page, and plays its sound, two steps down: aimed at Teams itself, the recording would be silent. So Notch aims at the process that has the sound |
+| **No error for an app that is gone** | Only silence, for ever. So Notch looks every 2 seconds whether it still runs |
+| **Volume** | The PC's volume and mute do not matter. The app's own level in the volume mixer does: at 0 the track is silent |
+| **The registry's list of microphone users is out of date** | `CapabilityAccessManager\ConsentStore` showed nothing newer than 14 October 2026, also while a microphone was in use. **"Microphone in use" (section 7) and its red dot therefore do not work on this Windows.** Not repaired here. Audio sessions did show a real call in Chrome, with the right microphone; reading them takes about 30 ms |
+
+**Checked in the running app** (debug build with settings of its own, two generated voices through virtual sound devices)
+
+| Point | Result |
+|---|---|
+| **Separation** | Each track matches its own voice (0.99 of 1), and the other one no better than chance (0.06 to 0.10) |
+| **Consent** | Nothing starts before the notice was read |
+| **Pause and Stop** | What was said in the pause is in neither file. Files closed 10 ms after Stop |
+| **Both tracks on one clock** | The same sound in both, through five pauses: 46 to 56 ms apart, most of it the virtual cable. The first version drifted by up to 0.1 s at every pause; that is repaired and has a test |
+| **24 minutes at a stretch** | After the first seconds the two tracks stayed the same distance apart to 0.1 ms. About 6% of one core, no more than the island at rest, and 17 MB for Notch itself. 92 MB of files |
+| **App closed** | "Others" says so and stays silent. The app started again is recorded again |
+| **Notch killed** | Both files play, up to the last second or better |
+| **A call in a browser** (a page of its own in Edge, sending a voice through WebRTC to itself, with a tone playing in another app) | Found by itself with the microphone it used. Both sides separate, nothing of the tone |
+
+**Not tested:** real calls in Zoom, Teams and Meet; the echo filter with loudspeakers and a real voice; a fullscreen call; sleep; a Bluetooth headset, which changes its devices when a call starts; unplugging a microphone; Windows 10; a full disk.
+
+Known limits:
+- A browser is one app: sound from its other tabs is in "Others" too.
+- A call in a browser that has ended still counts as running while the browser is open. The recording goes on, in view, until Stop.
+- Muting in the call app does not mute "You". The island says so, and Pause does.
+- When an app plays voices and other sounds from processes that are far apart, only the one with the voices is recorded.
+- If the app moves its sound to another process, up to 2 seconds are lost.
+- The laptop's own microphone gives nothing for the first half second after Record and after each pause (14i).
+- Locking the PC does not stop a recording.
+- "Meetings" is in the Dictation tab, so it shows only while dictation is on.
 
 ---
 

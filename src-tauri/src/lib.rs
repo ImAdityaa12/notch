@@ -4,6 +4,7 @@ mod dictation;
 mod glass;
 mod hotkey;
 mod island;
+mod meeting;
 mod running;
 mod settings;
 mod shelf;
@@ -60,6 +61,13 @@ pub fn run() {
             dictation::snippets::snippet_save,
             dictation::snippets::snippet_delete,
             running::dictation_apps,
+            meeting::meeting_apps,
+            meeting::meeting_start,
+            meeting::meeting_pause,
+            meeting::meeting_stop,
+            meeting::meeting_pick,
+            meeting::meeting_copy,
+            meeting::meeting_delete,
             shelf::shelf_add,
             shelf::shelf_remove,
             shelf::shelf_clear,
@@ -105,6 +113,7 @@ pub fn run() {
             apps::setup(app.handle());
             setup_tray(app)?;
             dictation::setup(app.handle());
+            meeting::setup(app.handle());
             hotkey::setup(app.handle());
             sources::start(app.handle());
             glass::start(app.handle());
@@ -133,11 +142,17 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
             }
             "pause" => {
                 let paused = !island::is_paused(app);
+                if paused {
+                    meeting::hide();
+                }
                 island::set_hidden(app, island::Hide::Paused, paused);
                 let _ = pause_item.set_text(if paused { "Resume" } else { "Pause" });
             }
             "reset-position" => island::reset_position(app),
-            "quit" => app.exit(0),
+            "quit" => {
+                meeting::close();
+                app.exit(0);
+            }
             _ => {}
         });
     if let Some(icon) = app.default_window_icon() {

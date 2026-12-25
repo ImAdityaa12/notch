@@ -30,10 +30,11 @@ See [PLAN.md](PLAN.md) for the design direction, states, animations, features an
   - **Edit by voice:** select text, hold Alt+Win and say "make this shorter". The new text appears in the island, and nothing is replaced until you press Replace.
 
   Removing "um" and snippets work right away. The rest needs a small language model on this PC, which you also add once: see [Add the text model](#add-the-text-model). It is free, works offline and sends nothing anywhere.
+- **Meeting recording** (early version, under "Meetings" in the Dictation tab): records a call as two sound files, `you.wav` from your microphone and `others.wav` from the call app alone, without your music or other apps. Zoom, Teams, Discord and calls in a browser are found by themselves; you can also pick another app or all PC sound. It only starts when you click Record, and before the first time it asks you to get everyone's agreement, with a message to paste into the chat. A red dot, the time, Pause and Stop stay in view until it ends, also above a fullscreen call. Muting yourself in the call does not mute the recording, so press Pause for that. In a browser, sound from its other tabs is recorded too. Recordings stay on this PC, about 230 MB per hour, until you delete them. A transcript and notes come later.
 - **Storage cleanup:** the System tab shows "Clean up 23.4 GB". Open it for every cache on this PC with its size: npm, Yarn, pnpm, uv, pip, Cargo, Gradle, Docker build cache and unused images, Temp, shader caches, Chrome, Edge, Brave and Firefox caches, VS Code, Cursor and Windsurf caches. Only what is installed shows up. Project build folders (`node_modules`, `.next`, `target`, `venv` and others, found next to their `package.json`, `Cargo.toml` or similar) are listed per repository with how long since it changed. Flip a switch per item, or press Free all; an undo pill counts down 5 seconds before anything is deleted, then a progress bar shows what is being cleared. Each cache can be set to Auto, Ask or Never, and "Clean caches weekly" in settings cleans the Auto ones in the background. Windows Update downloads and Windows Temp sit behind one "Clean system files" admin prompt; Docker's disk can be compacted from its own button. Below 10% free space an alert offers to clean. Folders that grow fast and no rule names are reported, never deleted. Every deletion is logged to `cleanup.log` in Notch's data folder, and browser profiles, editor settings, Docker volumes, personal folders, Prefetch and the page file are never touched, whatever the catalog says.
 - **Split:** two activities at once (music and a timer, say) share the island, the second in a small bubble.
 - **Settings:** gear icon in the open island, or Settings in the tray menu. Hover or click to open, idle animation, start with Windows, and which modules show.
-- Hides while a fullscreen game, video or presentation runs. Tray icon with Settings, Pause and Quit. Only one copy runs at a time; launching it again opens settings.
+- Hides while a fullscreen game, video or presentation runs, unless a meeting is being recorded. Tray icon with Settings, Pause and Quit. Only one copy runs at a time; launching it again opens settings.
 
 ## Set up Mail
 
@@ -161,7 +162,7 @@ pnpm app:build    # build an installer
 
 ### Preview the design in a browser
 
-`pnpm dev`, then open `http://localhost:1420/?view=media` with sample data. The views are listed in `src/lib/demo.ts`: `idle`, `idle-recording`, `media`, `expanded`, `palette`, `launch`, `system`, `palette-timer`, `timer`, `split`, `shelf`, `shelf-empty`, `clipboard`, `settings`, `download`, `volume`, `brightness`, `charging`, `caps`, `privacy`, `alert`, `notification`, `download-done`, `device`, `cleanup`, `cleanup-pending`, `cleanup-cleaning`, `cleaning`, `storage-low`, `storage-freed`, `mail`, `mail-trouble`, `mail-empty`, `mail-setup`, `mail-connect`, `mail-built-in`, `mail-add`, `mail-accounts`, `mail-new`, `mail-several`, `dictation` with `-working`, `-done`, `-silent`, `-kept`, `-failed`, `-word`, `-word-common`, `-settings`, `-options`, `-options-no-model`, `-recent`, `-recent-empty`, `-words` and `-words-empty`, and `edit` with `-working`, `-done`, `-moved` and `-nothing`.
+`pnpm dev`, then open `http://localhost:1420/?view=media` with sample data. The views are listed in `src/lib/demo.ts`: `idle`, `idle-recording`, `media`, `expanded`, `palette`, `launch`, `system`, `palette-timer`, `timer`, `split`, `shelf`, `shelf-empty`, `clipboard`, `settings`, `download`, `volume`, `brightness`, `charging`, `caps`, `privacy`, `alert`, `notification`, `download-done`, `device`, `cleanup`, `cleanup-pending`, `cleanup-cleaning`, `cleaning`, `storage-low`, `storage-freed`, `mail`, `mail-trouble`, `mail-empty`, `mail-setup`, `mail-connect`, `mail-built-in`, `mail-add`, `mail-accounts`, `mail-new`, `mail-several`, `dictation` with `-working`, `-done`, `-silent`, `-kept`, `-failed`, `-word`, `-word-common`, `-settings`, `-options`, `-options-no-model`, `-recent`, `-recent-empty`, `-words` and `-words-empty`, `edit` with `-working`, `-done`, `-moved` and `-nothing`, and `meeting` with `-paused`, `-volume`, `-alert`, `-dictation`, `-expanded`, `-trouble`, `-ready`, `-empty`, `-consent`, `-saved`, `-half` and `-failed`.
 
 ## Structure
 
@@ -172,6 +173,7 @@ src-tauri/src/
   settings.rs              settings file and the Windows Run key for autostart
   hotkey.rs                the global shortcuts: app search, dictation and edit by voice (RegisterHotKey)
   dictation/               hold to talk: keys, microphone, engines, cleanup, tone, snippets, edits, pasting
+  meeting/                 meeting recording: who is in a call, one app's sound, two tracks on one clock
   shelf.rs                 file shelf: drops, saved list, native drag out
   sources/media.rs         Windows media sessions (SMTC)
   sources/audio.rs         volume, mute, output peak level
@@ -186,7 +188,7 @@ src-tauri/src/
 cleanup-rules.json         the cleanup rule catalog (in src-tauri/)
 src/
   island/             the island shell, morph, idle loop, tabs, motion settings
-  modules/            Now playing, Mail, Timer, Shelf, Clipboard, Downloads, System, Dictation, Settings, short-lived views
+  modules/            Now playing, Mail, Timer, Shelf, Clipboard, Downloads, System, Dictation, Meeting, Settings, short-lived views
   store/island.ts     state and the priority rules for what the island shows
   styles/tokens.css   colors, type and radii
 tools/voice-test/     voice test page, and the converter for speech models

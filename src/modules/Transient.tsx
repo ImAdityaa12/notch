@@ -13,12 +13,13 @@ import {
   Headphones,
   Mail as MailIcon,
   Mic,
+  MicOff,
   TimerOff,
 } from "lucide-react";
 import { useEffect, type MouseEvent, type ReactNode } from "react";
 import { Button, icon } from "../island/ui";
 import { commands, loadAppIcons } from "../lib/bridge";
-import { bytes, cn, duration } from "../lib/format";
+import { bytes, clock, cn, duration } from "../lib/format";
 import { useFittedIcon } from "../lib/iconFit";
 import { noticeApps, useIsland } from "../store/island";
 import { timerLabel } from "../lib/timerCommand";
@@ -234,6 +235,34 @@ export function AlertView() {
         </>
       );
       break;
+
+    case "meeting": {
+      const { path, end } = alert;
+      const failed = end === "disk" || end === "folder";
+      tile = failed || !alert.you || !alert.others ? (
+        <MicOff {...icon} className={failed ? "text-danger" : "text-fg-2"} />
+      ) : (
+        <Mic {...icon} className="text-fg-2" />
+      );
+      title = end === "folder" ? "Not recorded" : end === "disk" ? "Recording stopped" : "Recording saved";
+      const quiet = !alert.you && !alert.others ? "either side" : !alert.you ? "you" : !alert.others ? (alert.app ?? "the others") : null;
+      detail =
+        end === "folder"
+          ? "The file could not be made"
+          : end === "disk"
+            ? `Could not write more. The first ${clock(alert.lengthMs)} are kept`
+            : [clock(alert.lengthMs), end === "limit" && "it ends after 4 hours", quiet && `nothing heard from ${quiet}`]
+                .filter(Boolean)
+                .join(" · ");
+      if (path) {
+        actions = (
+          <Button variant="primary" onClick={act(() => commands.openPath(path))}>
+            Show
+          </Button>
+        );
+      }
+      break;
+    }
 
     case "storage-low":
       tile = <HardDrive {...icon} className="text-danger" />;

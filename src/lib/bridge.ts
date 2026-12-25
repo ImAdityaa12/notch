@@ -5,6 +5,7 @@ import {
   useIsland,
   type AppEntry,
   type AppProgram,
+  type CallApp,
   type Choice,
   type CleanProgress,
   type Clip,
@@ -19,12 +20,15 @@ import {
   type MailAccount,
   type MailState,
   type Media,
+  type Meeting,
+  type MeetingDone,
   type Microphone,
   type Notice,
   type Power,
   type Privacy,
   type QuietHours,
   type Recent,
+  type SavedMeeting,
   type Settings,
   type ShelfItem,
   type ScreenFrame,
@@ -54,6 +58,11 @@ const demoPrograms: AppProgram[] = [
 const demoMicrophones: Microphone[] = [
   { id: "a", name: "Microphone Array (Realtek(R) Audio)" },
   { id: "b", name: "Headset (Pixel Buds Pro)" },
+];
+
+const demoCalls: CallApp[] = [
+  { pid: 4120, name: "Zoom", call: true },
+  { pid: 9004, name: "Spotify", call: false },
 ];
 
 type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] };
@@ -165,6 +174,37 @@ export const commands = {
     const s = useIsland.getState();
     s.set({ snippets: s.snippets.filter((x) => x.name !== name) });
     call("snippet_delete", { name });
+  },
+
+  /* Meeting notes (PLAN.md section 16). */
+  /** The apps "Others" can be, calls first. */
+  meetingApps: async (): Promise<CallApp[]> =>
+    inApp ? invoke<CallApp[]>("meeting_apps").catch(() => []) : demoCalls,
+  /** `pick`: an app's process, 0 for all PC sound, null for the call Notch
+   *  finds. `told`: the person has just read that the others have to agree. */
+  meetingStart: (pick: number | null, told = false) => {
+    if (inApp) return call("meeting_start", { pick, told });
+    demoMeeting("recording");
+  },
+  meetingPause: (on: boolean) => {
+    if (inApp) return call("meeting_pause", { on });
+    demoMeeting(on ? "paused" : "recording");
+  },
+  meetingStop: () => {
+    if (inApp) return call("meeting_stop");
+    demoMeeting("off");
+  },
+  /** Record another app as "Others", from now on. */
+  meetingPick: (pick: number | null) => {
+    const s = useIsland.getState();
+    s.set({ meeting: { ...s.meeting, pick } });
+    call("meeting_pick", { pick });
+  },
+  meetingCopy: (text: string) => call("meeting_copy", { text }),
+  meetingDelete: (id: string) => {
+    const s = useIsland.getState();
+    s.set({ savedMeetings: s.savedMeetings.filter((m) => m.id !== id) });
+    call("meeting_delete", { id });
   },
 
   shelfAdd: (paths: string[]) => call("shelf_add", { paths }),
@@ -407,6 +447,14 @@ function finished(d: CleanDone) {
   if (!watching || d.auto) s.raise({ kind: "storage-freed", freed: d.freed, skipped: d.skipped }, 6000);
 }
 
+/** In the browser preview, only the clock runs. */
+function demoMeeting(phase: Meeting["phase"]) {
+  const s = useIsland.getState();
+  const { meeting } = s;
+  const length = meeting.phase === "recording" ? Date.now() - meeting.sinceMs : meeting.lengthMs;
+  s.set({ meeting: { ...meeting, phase, sinceMs: Date.now() - length, lengthMs: phase === "off" ? 0 : length } });
+}
+
 /** When the app list was last read; Rust reads it once at startup. */
 let appsReadAt = Date.now();
 const APPS_STALE = 2 * 60_000;
@@ -503,6 +551,20 @@ export function onVoice(fn: (level: number) => void) {
   voiceListeners.add(fn);
   return () => {
     voiceListeners.delete(fn);
+  };
+}
+
+export type Levels = [you: number, others: number];
+const levelListeners = new Set<(levels: Levels) => void>();
+
+/** New readings of both sides of a call, 0 to 1. */
+export const measured = (levels: Levels) => levelListeners.forEach((fn) => fn(levels));
+
+/** Subscribe to them. They come only while a call is recorded. */
+export function onLevels(fn: (levels: Levels) => void) {
+  levelListeners.add(fn);
+  return () => {
+    levelListeners.delete(fn);
   };
 }
 
@@ -603,6 +665,8 @@ const handlers: Handlers = {
   "dictation://recent": (p) => store().set({ recent: p as Recent[] }),
   "dictation://learn": (p) => store().set({ wordOffer: p as WordOffer | null }),
   "dictation://words": (p) => store().set({ remembered: p as Remembered[] }),
+  "meeting://state": (p) => store().set({ meeting: p as Meeting }),
+  "meeting://saved": (p) => store().set({ savedMeetings: p as SavedMeeting[] }),
   "dictation://state": (p) => store().set({ dictation: p as Dictation }),
   "stats://snapshot": (p) => store().set({ stats: p as Stats }),
   "glass://wallpaper": (p) => store().set({ wallpaper: p as Wallpaper }),
@@ -654,6 +718,8 @@ const events: Record<string, (payload: never) => void> = {
   },
   "storage://done": (d: CleanDone) => finished(d),
 
+  "meeting://done": (d: MeetingDone) => store().raise({ kind: "meeting", ...d }, 8000),
+
   // Mail that comes while a mail alert is up joins it.
   "mail://new": (mails: Mail[]) => {
     const s = store();
@@ -696,6 +762,7 @@ async function attach() {
     ...Object.entries(events).map(([event, fn]) => listen(event, (e) => fn(e.payload as never))),
     listen<number>("audio://peak", (e) => peakListeners.forEach((fn) => fn(e.payload))),
     listen<number>("dictation://level", (e) => heard(e.payload)),
+    listen<Levels>("meeting://levels", (e) => measured(e.payload)),
   ]);
   // Anything sent before the listeners were attached.
   const snapshot = await invoke<Record<string, unknown>>("snapshot");

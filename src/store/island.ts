@@ -208,7 +208,52 @@ export type Remembered = { word: string; soundsLike: string[] };
 /** Something said a while ago. In memory only. */
 export type Recent = { id: number; text: string; atMs: number };
 /** What the Dictation tab shows. */
-export type DictationView = "recent" | "words";
+export type DictationView = "recent" | "words" | "meetings";
+
+/** One side of a recorded call. */
+export type MeetingSide = {
+  /** The microphone, or the app. Null: all PC sound. */
+  name: string | null;
+  /** Why there is no sound from it now. */
+  trouble: string | null;
+  /** There has been sound, at least once. */
+  heard: boolean;
+};
+/** A call being recorded (PLAN.md section 16). */
+export type Meeting = {
+  phase: "off" | "recording" | "paused";
+  /** While recording: when it would have begun without the pauses. */
+  sinceMs: number;
+  /** While paused: how long it is. */
+  lengthMs: number;
+  you: MeetingSide;
+  others: MeetingSide;
+  /** The app picked for "Others": its process, 0 for all PC sound, or null for
+   *  the call Notch finds. */
+  pick: number | null;
+  /** The app being recorded. */
+  app: number | null;
+};
+/** An app "Others" can be. `call`: it has the microphone open. */
+export type CallApp = { pid: number; name: string; call: boolean };
+/** A recording on this PC. */
+export type SavedMeeting = {
+  id: string;
+  path: string;
+  app: string | null;
+  atMs: number;
+  lengthMs: number;
+  bytes: number;
+};
+/** How a recording ended. */
+export type MeetingDone = {
+  end: "stopped" | "limit" | "disk" | "folder";
+  path: string | null;
+  lengthMs: number;
+  you: boolean;
+  others: boolean;
+  app: string | null;
+};
 /** The speech engine and the models (by file name) that are on this PC. */
 export type SpeechFiles = { engine: boolean; models: string[] };
 export type Microphone = { id: string; name: string };
@@ -268,6 +313,8 @@ export type Settings = {
   /** Gmail accounts and the user's own Google client ID. */
   mail: { clientId: string; accounts: MailAccount[]; quiet: QuietHours };
   dictation: DictationSettings;
+  /** `told`: the person has read that everyone in a call has to agree. */
+  meeting: { told: boolean };
 };
 
 /** The shortcuts are held while talking; empty is off. */
@@ -323,6 +370,7 @@ export const defaultSettings: Settings = {
     editHotkey: "Alt+Win",
     tones: {},
   },
+  meeting: { told: false },
 };
 
 /** The shortcuts Settings can change. */
@@ -351,7 +399,8 @@ export type Alert =
   | { kind: "device"; id: number; deviceId: string; name: string; connected: boolean }
   | { kind: "storage-low"; id: number; percent: number; free: number }
   | { kind: "storage-freed"; id: number; freed: number; skipped: { name: string; reason: string }[] }
-  | { kind: "mail"; id: number; mails: Mail[] };
+  | { kind: "mail"; id: number; mails: Mail[] }
+  | ({ kind: "meeting"; id: number } & MeetingDone);
 
 type AlertInput = Alert extends infer A ? (A extends Alert ? Omit<A, "id"> : never) : never;
 
@@ -413,6 +462,8 @@ type State = {
   remembered: Remembered[];
   recent: Recent[];
   dictationView: DictationView;
+  meeting: Meeting;
+  savedMeetings: SavedMeeting[];
   /** The last storage scan. */
   storage: Storage | null;
   /** Null until Rust reports, or with no account. */
@@ -498,6 +549,16 @@ export const useIsland = create<State & Actions>()((set, get) => ({
   remembered: [],
   recent: [],
   dictationView: "recent",
+  meeting: {
+    phase: "off",
+    sinceMs: 0,
+    lengthMs: 0,
+    you: { name: null, trouble: null, heard: false },
+    others: { name: null, trouble: null, heard: false },
+    pick: null,
+    app: null,
+  },
+  savedMeetings: [],
   storage: null,
   mail: null,
   cleaning: null,
@@ -564,7 +625,7 @@ export const useIsland = create<State & Actions>()((set, get) => ({
 
 /* ---------- What the island shows (PLAN.md section 3) ---------- */
 
-export type Persistent = "cleaning" | "media" | "download" | "timer";
+export type Persistent = "meeting" | "cleaning" | "media" | "download" | "timer";
 
 export type ViewKind =
   | "idle"
@@ -583,6 +644,8 @@ export type View = { kind: ViewKind; bubble: Persistent | null };
 export function persistent(s: State): Persistent[] {
   const m = s.settings.modules;
   const out: Persistent[] = [];
+  // Nothing may hide that a call is being recorded.
+  if (recordingMeeting(s)) out.push("meeting");
   // A clean the person started: shown first, and only for its length.
   if (s.cleaning?.active) out.push("cleaning");
   if (m.media && s.media?.hasSession && s.media.playing) out.push("media");
@@ -595,19 +658,22 @@ export function persistent(s: State): Persistent[] {
  *  dictation (nothing may cover that the microphone is on), alerts, the open
  *  panel, transient OSDs, persistent activities, idle. Alerts come first so hovering one does not cover it;
  *  clicking it dismisses it and reveals the panel. Two persistent activities
- *  share the island (split). */
+ *  share the island (split). A meeting recording is in view whatever else is:
+ *  in the bubble beside a short view, and on top of a panel or card (see
+ *  Island). */
 export function pickView(s: State): View {
+  const beside = recordingMeeting(s) ? "meeting" : null;
   if (s.palette) return { kind: "palette", bubble: null };
   const { phase } = s.dictation;
   if (phase !== "off") {
     const card = phase === "kept" || phase === "edited" || phase === "failed";
-    return { kind: card ? "dictation-card" : "dictation", bubble: null };
+    return card ? { kind: "dictation-card", bubble: null } : { kind: "dictation", bubble: beside };
   }
   // Asked right after a correction, and gone by itself soon after.
   if (s.wordOffer) return { kind: "dictation-word", bubble: null };
   if (s.alert) return { kind: "alert", bubble: null };
   if (s.open) return { kind: "expanded", bubble: null };
-  if (s.transient) return { kind: s.transient.kind, bubble: null };
+  if (s.transient) return { kind: s.transient.kind, bubble: beside };
   const [main, second] = persistent(s);
   if (main) return { kind: main, bubble: second ?? null };
   return { kind: "idle", bubble: null };
@@ -645,6 +711,11 @@ export function choiceOf(settings: Settings, item: Pick<StorageItem, "id" | "tie
  *  person's "never", not behind the admin prompt or its own button. */
 export function cleanable(settings: Settings, i: StorageItem) {
   return !i.admin && !i.manual && !i.blocked && (i.size ?? 0) > 0 && choiceOf(settings, i) !== "never";
+}
+
+/** A call is being recorded, or that is paused. */
+export function recordingMeeting(s: Pick<State, "meeting">) {
+  return s.meeting.phase !== "off";
 }
 
 /** Something is using the microphone or camera right now. */

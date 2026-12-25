@@ -1,5 +1,5 @@
 // The Dictation tab (PLAN.md section 14e): the last things said, to copy again,
-// put right or remove, and the words dictation knows.
+// put right or remove, the words dictation knows, and recorded calls.
 import { AudioLines, BookOpen, Check, PenLine, Plus, Trash } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
@@ -8,7 +8,8 @@ import { Button, Chip, IconButton, icon } from "../island/ui";
 import { commands } from "../lib/bridge";
 import { ago, cn } from "../lib/format";
 import { useKeyboardField, useNow } from "../lib/hooks";
-import { useIsland, type DictationView, type Recent, type Remembered } from "../store/island";
+import { recordingMeeting, useIsland, type DictationView, type Recent, type Remembered } from "../store/island";
+import { Meetings } from "./Meeting";
 
 /** Match LONGEST in recent.rs and LONGEST_WORD in dictionary.rs. */
 const TEXT_MAX = 10_000;
@@ -17,6 +18,7 @@ const WORD_MAX = 60;
 const VIEWS: [DictationView, string][] = [
   ["recent", "Recent"],
   ["words", "Words"],
+  ["meetings", "Meetings"],
 ];
 
 const field =
@@ -25,6 +27,11 @@ const list = "-mx-1 flex max-h-[204px] flex-col overflow-y-auto px-1 [scrollbar-
 
 export function DictationTab() {
   const view = useIsland((s) => s.dictationView);
+  // While a call is recorded, that is what the tab is opened for.
+  const recording = useIsland(recordingMeeting);
+  useEffect(() => {
+    if (recording) useIsland.getState().set({ dictationView: "meetings" });
+  }, [recording]);
   const recent = useIsland((s) => s.recent);
   /** The word being changed, "" for a new one. */
   const [word, setWord] = useState<string | null>(null);
@@ -38,15 +45,16 @@ export function DictationTab() {
             </Chip>
           ))}
         </div>
-        {view === "recent"
-          ? recent.length > 0 && <Button onClick={commands.recentClear}>Clear</Button>
-          : word !== "" && (
-              <Button onClick={() => setWord("")} className="inline-flex items-center gap-1.5">
-                <Plus size={14} strokeWidth={1.5} /> Add
-              </Button>
-            )}
+        {view === "recent" && recent.length > 0 && <Button onClick={commands.recentClear}>Clear</Button>}
+        {view === "words" && word !== "" && (
+          <Button onClick={() => setWord("")} className="inline-flex items-center gap-1.5">
+            <Plus size={14} strokeWidth={1.5} /> Add
+          </Button>
+        )}
       </div>
-      {view === "recent" ? <RecentList all={recent} /> : <Words editing={word} setEditing={setWord} />}
+      {view === "recent" && <RecentList all={recent} />}
+      {view === "words" && <Words editing={word} setEditing={setWord} />}
+      {view === "meetings" && <Meetings />}
     </div>
   );
 }

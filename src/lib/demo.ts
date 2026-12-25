@@ -1,7 +1,7 @@
 // Browser-only preview data, so the design can be checked without the app.
 // Open http://localhost:1420/?view=media. The views are listed in VIEWS.
-import { commands, heard } from "./bridge";
-import { useIsland, type Clip, type Mail, type MailAccount, type MailState, type Media, type ShelfItem, type Storage } from "../store/island";
+import { commands, heard, measured } from "./bridge";
+import { useIsland, type Clip, type Mail, type MailAccount, type MailState, type Media, type Meeting, type SavedMeeting, type ShelfItem, type Storage } from "../store/island";
 
 export const VIEWS = [
   "idle",
@@ -67,6 +67,19 @@ export const VIEWS = [
   "edit-done",
   "edit-moved",
   "edit-nothing",
+  "meeting",
+  "meeting-paused",
+  "meeting-volume",
+  "meeting-alert",
+  "meeting-dictation",
+  "meeting-expanded",
+  "meeting-trouble",
+  "meeting-ready",
+  "meeting-empty",
+  "meeting-consent",
+  "meeting-saved",
+  "meeting-half",
+  "meeting-failed",
 ] as const;
 
 const GB = 1024 ** 3;
@@ -173,6 +186,22 @@ const mail: MailState = {
     mailItem(8, 2, 60 * 50, false, "Festival Office", "Contract, signed copy attached"),
   ],
 };
+
+const heardFrom = (name: string | null, trouble: string | null = null, heard = true) => ({ name, trouble, heard });
+const meeting: Meeting = {
+  phase: "recording",
+  sinceMs: now - 754_000,
+  lengthMs: 754_000,
+  you: heardFrom("Microphone Array (Realtek(R) Audio)"),
+  others: heardFrom("Zoom"),
+  pick: null,
+  app: 4120,
+};
+const savedMeetings: SavedMeeting[] = [
+  { id: "2026-05-04 15-00-12", path: "C:\\meetings\\2026-05-04 15-00-12", app: "Zoom", atMs: now - 2 * 3600_000, lengthMs: 2_714_000, bytes: 174 * MB },
+  { id: "2026-05-03 10-30-41", path: "C:\\meetings\\2026-05-03 10-30-41", app: "Google Chrome", atMs: now - 28 * 3600_000, lengthMs: 4_502_000, bytes: 288 * MB },
+  { id: "2026-05-01 18-05-03", path: "C:\\meetings\\2026-05-01 18-05-03", app: null, atMs: now - 75 * 3600_000, lengthMs: 611_000, bytes: 39 * MB },
+];
 
 const demoModels = ["ggml-hindi2hinglish-apex-q5_0.bin", "ggml-large-v3-turbo-q5_0.bin", "ggml-base-q5_1.bin"];
 
@@ -415,6 +444,58 @@ export function seedDemo() {
       s.set({ open: true, panel: "settings", media: paused, settings: { ...settings, modules: { ...settings.modules, dictation: true }, dictation: settings.dictation } });
       break;
     }
+    case "meeting":
+    case "meeting-paused":
+    case "meeting-volume":
+    case "meeting-alert":
+    case "meeting-dictation":
+    case "meeting-expanded":
+    case "meeting-trouble":
+    case "meeting-ready":
+    case "meeting-empty":
+    case "meeting-consent": {
+      const { settings } = useIsland.getState();
+      const off = view === "meeting-ready" || view === "meeting-empty" || view === "meeting-consent";
+      const panel = off || view === "meeting-expanded" || view === "meeting-trouble";
+      s.set({
+        open: panel,
+        tab: "dictation",
+        dictationView: "meetings",
+        media: paused,
+        settings: { ...settings, modules: { ...settings.modules, dictation: true }, meeting: { told: view !== "meeting-consent" } },
+        savedMeetings: view === "meeting-empty" ? [] : savedMeetings,
+        meeting: {
+          ...meeting,
+          ...(off && { phase: "off" }),
+          ...(view === "meeting-paused" && { phase: "paused" }),
+          ...(view === "meeting-trouble" && { you: heardFrom("Headset (Pixel Buds Pro)", null, false), others: heardFrom("Zoom", "gone"), app: null }),
+        },
+      });
+      if (view === "meeting-volume") s.flash("volume", 1e9);
+      if (view === "meeting-alert") {
+        s.raise({ kind: "notification", app: "Slack", title: "Mira Okafor", body: "Pushed the new build, can you check the tray menu?", icon: null }, 1e9);
+      }
+      if (view === "meeting-dictation") {
+        s.set({ dictation: { phase: "listening", text: null, edit: false, request: null, reason: null, device: null, retry: false } });
+      }
+      if (view === "meeting-consent") setTimeout(() => demoPress("Record"), 300);
+      // One side talks, then the other.
+      if (!off && view !== "meeting-paused" && view !== "meeting-trouble") {
+        const talk = (on: boolean) => (on ? 0.35 + Math.random() * 0.5 : 0);
+        setInterval(() => {
+          const mine = Math.floor(performance.now() / 3000) % 2 === 0;
+          measured([talk(mine), talk(!mine)]);
+        }, 150);
+      }
+      break;
+    }
+    case "meeting-saved":
+    case "meeting-half":
+      s.raise({ kind: "meeting", end: "stopped", path: savedMeetings[0].path, lengthMs: 2_714_000, you: true, others: view === "meeting-saved", app: "Zoom" }, 1e9);
+      break;
+    case "meeting-failed":
+      s.raise({ kind: "meeting", end: "disk", path: savedMeetings[0].path, lengthMs: 611_000, you: true, others: true, app: "Zoom" }, 1e9);
+      break;
     case "timer":
       s.set({ media: paused });
       s.timerStart();
@@ -499,6 +580,11 @@ function demoType(text: string) {
   if (!input) return;
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
   input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+/** Press a button by its text. */
+function demoPress(text: string) {
+  [...document.querySelectorAll("button")].find((b) => b.textContent === text)?.click();
 }
 
 /** A soft two-tone square standing in for album art. */

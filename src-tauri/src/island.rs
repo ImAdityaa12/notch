@@ -25,7 +25,7 @@ use crate::settings::{self, Position};
 pub const LABEL: &str = "island";
 /// Logical size of the window, matching tauri.conf.json.
 const WIN_W: f64 = 480.0;
-const WIN_H: f64 = 480.0;
+const WIN_H: f64 = 520.0;
 /// Dropped this close to the top center (logical px), the island snaps back
 /// to its home there.
 const SNAP_TOP: f64 = 24.0;
@@ -65,14 +65,23 @@ pub enum Hide {
     Fullscreen,
 }
 
-/// Hide or show the island. It is shown only when neither reason applies.
+/// Hide or show the island. It is shown only when neither reason applies, or
+/// above a fullscreen app while a meeting is recorded: calls often fill the
+/// screen, and a recording must be seen and can be stopped at any moment.
 pub fn set_hidden(app: &AppHandle, why: Hide, on: bool) {
     let state = app.state::<IslandState>();
     match why {
         Hide::Paused => state.paused.store(on, Ordering::Relaxed),
         Hide::Fullscreen => state.fullscreen.store(on, Ordering::Relaxed),
     }
-    let hidden = state.paused.load(Ordering::Relaxed) || state.fullscreen.load(Ordering::Relaxed);
+    refresh_hidden(app);
+}
+
+/// The same, after a meeting recording began or ended.
+pub fn refresh_hidden(app: &AppHandle) {
+    let state = app.state::<IslandState>();
+    let fullscreen = state.fullscreen.load(Ordering::Relaxed) && !crate::meeting::is_on();
+    let hidden = state.paused.load(Ordering::Relaxed) || fullscreen;
     if state.hidden.swap(hidden, Ordering::Relaxed) == hidden {
         return;
     }

@@ -391,7 +391,7 @@ fn with_process<T>(pid: u32, f: impl FnOnce(HANDLE) -> Option<T>) -> Option<T> {
     }
 }
 
-fn exe_path(pid: u32) -> Option<String> {
+pub fn exe_path(pid: u32) -> Option<String> {
     with_process(pid, |h| unsafe {
         let mut buf = [0u16; 1024];
         let mut len = buf.len() as u32;

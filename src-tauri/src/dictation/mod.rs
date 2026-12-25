@@ -12,7 +12,7 @@ mod edit;
 pub mod hold;
 mod learn;
 mod local;
-mod mic;
+pub mod mic;
 mod paste;
 mod provider;
 pub mod recent;
@@ -36,7 +36,7 @@ use tauri::{AppHandle, Emitter};
 use self::{
     hold::Combo,
     local::Local,
-    mic::{Listener, MicFault},
+    mic::Listener,
     paste::{Kept, Target},
     provider::{Fault, Provider},
     tone::Tone,
@@ -319,15 +319,7 @@ fn listen(app: &AppHandle, pressed: Instant, target: Target, combo: Combo, guard
     }
     let recording = match recording {
         Ok(r) => r,
-        Err(fault) => {
-            let reason = match fault {
-                MicFault::None => "no-mic",
-                MicFault::Blocked => "mic-blocked",
-                MicFault::Busy => "mic-busy",
-                MicFault::Other => "mic",
-            };
-            return flash(app, View::reason("failed", reason), 5000);
-        }
+        Err(fault) => return flash(app, View::reason("failed", fault.reason()), 5000),
     };
     if recording.is_silent() {
         let device = Some(recording.device).filter(|d| !d.is_empty());

@@ -1,6 +1,6 @@
 [package]
 name = "notch"
-version = "0.1.14"
+version = "0.1.15"
 description = "A Dynamic Island for Windows laptops"
 edition = "2021"
 
@@ -31,6 +31,8 @@ png = "0.18"
 # The same version Tauri uses, for WebView2 settings it does not expose.
 webview2-com = "0.39"
 windows-collections = "0.3"
+# The part of `windows` its `implement` macro asks for by name.
+windows-core = "0.62"
 windows-future = "0.3"
 
 [target.'cfg(windows)'.dependencies.windows]

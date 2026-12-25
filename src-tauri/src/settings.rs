@@ -84,6 +84,16 @@ pub struct Settings {
     pub mail: Mail,
     /// Dictation choices (PLAN.md section 14).
     pub dictation: Dictation,
+    /// Meeting notes (PLAN.md section 16).
+    pub meeting: Meeting,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Meeting {
+    /// The person has read that everyone in a call has to agree to being
+    /// recorded. Until then nothing is.
+    pub told: bool,
 }
 
 /// Dictation settings. All are in the settings view except the text model.
@@ -224,6 +234,7 @@ impl Default for Settings {
             cleanup: Cleanup::default(),
             mail: Mail::default(),
             dictation: Dictation::default(),
+            meeting: Meeting::default(),
         }
     }
 }
@@ -425,7 +436,7 @@ mod tests {
     fn dictation_is_off_until_asked_for() {
         let old = r#"{ "paletteHotkey": "Alt+K", "modules": { "timer": false } }"#;
         let s: Settings = serde_json::from_str(old).unwrap();
-        assert!(!s.modules.dictation && !s.dictation.learn);
+        assert!(!s.modules.dictation && !s.dictation.learn && !s.meeting.told);
         assert_eq!(s.dictation.hotkey, "Ctrl+Shift+Space");
         assert!(s.dictation.cleanup && s.dictation.snippets && s.dictation.tones.is_empty());
         assert_eq!(s.palette_hotkey, "Alt+K");

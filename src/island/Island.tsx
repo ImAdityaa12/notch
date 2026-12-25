@@ -6,6 +6,7 @@ import { cn } from "../lib/format";
 import { CleaningBubble, CleaningCompact } from "../modules/Cleanup";
 import { DictationCard, DictationPill, WordCard, dictationSize } from "../modules/Dictation";
 import { DownloadBubble, DownloadCompact } from "../modules/Downloads";
+import { MEETING_BAR, MEETING_BUBBLE, MeetingBar, MeetingBubble } from "../modules/Meeting";
 import { MediaBubble, MediaCompact, MediaWash } from "../modules/NowPlaying";
 import { Palette } from "../modules/Palette";
 import { TimerCompact, TimerRing } from "../modules/Timer";
@@ -23,6 +24,7 @@ import {
   availableTabs,
   pickView,
   recording,
+  recordingMeeting,
   useIsland,
   type Persistent,
   type ViewKind,
@@ -48,6 +50,7 @@ const SIZE: Record<
   { w: number; h: number; r: number }
 > = {
   idle: { w: 120, h: 32, r: 16 },
+  meeting: MEETING_BAR,
   media: { w: 160, h: 32, r: 16 },
   timer: { w: 200, h: 36, r: 18 },
   download: { w: 240, h: 36, r: 18 },
@@ -64,6 +67,10 @@ const SIZE: Record<
 
 /** Views whose height follows their content. */
 const MEASURED = new Set<ViewKind>(["expanded", "palette", "dictation-card", "dictation-word"]);
+
+/** Views that stay long enough to carry the bar of a recorded call, with Pause
+ *  and Stop, on top. The others are gone in a moment. */
+const CARRIES_BAR = new Set<ViewKind>([...MEASURED, "alert"]);
 
 /** Hover must last this long before the island opens, so passing the
  *  cursor across the top of the screen does not open it. */
@@ -127,7 +134,12 @@ export function Island() {
   const onWordHeight = useCallback((h: number) => setWordH(Math.ceil(h)), []);
 
   const idleMedia = useIdleMedia();
-  const size =
+  // A recorded call: its own pill, or a bar on top of what is open. It is one
+  // element for both, in the same place, so Pause and Stop stay under the
+  // cursor when hovering opens the island.
+  const bar = recordingMeeting(state) && (view.kind === "meeting" || CARRIES_BAR.has(view.kind));
+  const above = bar && view.kind !== "meeting" ? MEETING_BAR.h : 0;
+  const inner =
     view.kind === "expanded"
       ? { w: EXPANDED_W, h: expandedH, r: 28 }
       : view.kind === "palette"
@@ -147,6 +159,7 @@ export function Island() {
             SIZE.idle,
           )
         : SIZE[view.kind];
+  const size = { ...inner, h: inner.h + above };
 
   // Hover intent, from the Rust cursor watch. Only reacts to changes, so it
   // does not close the island on first render. In click mode hovering does
@@ -223,7 +236,8 @@ export function Island() {
   const { ctx: glassCtx, align, Provider: GlassProvider } = useGlass(glass);
 
   // Tell Rust where the pill is, so only that area takes the mouse.
-  const total = size.w + (view.bubble ? GAP + BUBBLE : 0);
+  const bubbleW = view.bubble === "meeting" ? MEETING_BUBBLE : BUBBLE;
+  const total = size.w + (view.bubble ? GAP + bubbleW : 0);
   useEffect(() => {
     commands.setHitRect((WIN_W - total) / 2, TOP, total, size.h);
   }, [total, size.h]);
@@ -343,7 +357,8 @@ export function Island() {
                       className="shrink-0"
                       style={{
                         width: size.w,
-                        height: MEASURED.has(view.kind) ? "auto" : size.h,
+                        marginTop: above,
+                        height: MEASURED.has(view.kind) ? "auto" : inner.h,
                       }}
                     >
                       <Content
@@ -363,15 +378,29 @@ export function Island() {
                     </div>
                   </motion.div>
                 </AnimatePresence>
+                <AnimatePresence initial={false}>
+                  {bar && (
+                    <motion.div
+                      key="meeting"
+                      className="absolute inset-x-0 top-0 flex justify-center"
+                      variants={swap}
+                      initial="out"
+                      animate="in"
+                      exit="out"
+                    >
+                      <MeetingBar />
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </div>
             </motion.div>
 
             <AnimatePresence onExitComplete={clean}>
               {view.bubble && (
                 <motion.div
-                  key="bubble"
+                  key={view.bubble === "meeting" ? "meeting" : "bubble"}
                   className="relative grid place-items-center rounded-full"
-                  style={{ width: BUBBLE, height: BUBBLE }}
+                  style={{ width: bubbleW, height: BUBBLE }}
                   onUpdate={glass ? align : undefined}
                   variants={bubble}
                   initial="hidden"
@@ -399,6 +428,7 @@ function Bubble({ kind }: { kind: Persistent }) {
   if (kind === "media") return <MediaBubble />;
   if (kind === "download") return <DownloadBubble />;
   if (kind === "cleaning") return <CleaningBubble />;
+  if (kind === "meeting") return <MeetingBubble />;
   return <TimerRing size={20} stroke={2} />;
 }
 
@@ -450,5 +480,8 @@ function Content({
       return <MediaCompact />;
     case "timer":
       return <TimerCompact />;
+    case "meeting":
+      // The bar is all there is.
+      return null;
   }
 }
