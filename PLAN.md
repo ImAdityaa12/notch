@@ -301,7 +301,7 @@ notch/
 | M5 | Fullscreen hide, settings, tray, autostart, notifications | Done. Settings view and JSON file, tray Settings / Pause / Quit, autostart through the HKCU Run key, notifications through `UserNotificationListener` (access was granted unpackaged on the dev machine; other Windows builds may need MSIX). Also mic and camera in use, Bluetooth audio connect and battery |
 | M6 | Polish and release | Not started |
 | M7 | Storage cleanup | Built (section 13). Catalog of 21 rules, project scan grouped by git repository, growth watch, never list and log in code, undo pill before every clean, flux progress bar, one admin prompt for system files, Docker disk compaction. Dry run tested on the dev PC (Node, Python, Rust, Docker installed, Docker not running). Not yet tested: a PC without Docker, Node and Python, a real system-files clean through the admin prompt, and compaction |
-| M8 | Dictation | D1 to D5 built (section 14k), voice test (D0) ready for the user's recordings. The person puts the engines and models in place with the README's steps. Left for D6: the user's own voice, and the slow start of the laptop's microphone (14i) |
+| M8 | Dictation | D1 to D5 built (section 14k), voice test (D0) ready for the user's recordings. The person puts the engines and models in place with the README's steps. D6: the start of the microphone is fixed and the targets are measured (14i); left is the user's own voice |
 | M9 | Personal touches | Built: tone per app, snippets and edit by voice (section 15a). Checks in 14k |
 | M10, M11 | Meeting notes, capture and recap | Planned (sections 15 and 16). Nothing built yet |
 | M12 | Mail | G1 and G2 built, two real accounts connected (section 17g). Checked so far: unit tests for token and account storage, reading changes, a stale position, no repeated alerts, one account failing and quiet hours; Google's real servers refuse a made-up client as expected; the views with sample data in a browser; and in the running app (release build) the setup form and its keyboard, the client secret going only to Credential Manager, the sign-in page opening and Cancel, an account without a sign-in, editing and removing it, and "timer 25". Not yet: new mail alerts from Gmail and opening a mail in the right account. G3 to G7 not started |
@@ -643,7 +643,7 @@ No new Rust dependencies were needed; everything comes from the `windows` crate 
 |---|---|---|
 | Shortcut | `hotkey.rs`, `dictation/hold.rs` | `hotkey.rs` holds several shortcuts. `RegisterHotKey` reports only the press, so release is found with `GetAsyncKeyState` every 10 ms, only while held. |
 | Keys while held | `dictation/hold.rs` | A keyboard hook, **only while the shortcut is held**. The plan was to have none, but without it Space types into the app when Ctrl is let go first, and Esc opens Task Manager, because Windows owns Ctrl+Shift+Esc. The hook swallows the shortcut's own key and Esc and looks at nothing else. |
-| Microphone | `dictation/mic.rs` | WASAPI capture. Windows converts to 16 kHz mono. Kept in memory. |
+| Microphone | `dictation/mic.rs` | WASAPI capture. Windows converts to 16 kHz mono. Kept in memory. Opened twice: without the driver's filters for the first moment, then the normal way (14i) |
 | Online speech | `dictation/provider.rs` | The `Provider` interface and the tidying of answers are there. An online one would use `Windows.Web.Http`, which has multipart upload and follows the system proxy |
 | Offline engines | `dictation/server.rs`, with `local.rs` for speech and `writer.rs` for text | Starts and stops whisper.cpp's own server. It speaks HTTP and not over a private pipe as planned, because that works with the official program unchanged. It listens on 127.0.0.1 only, on a port Windows picks, behind a random address; before any sound is sent, Windows is asked whether the port still belongs to that process. It writes nothing to disk. A job object ends it with Notch, however Notch ends. Closed after 3 idle minutes, when the island hides for a fullscreen app, and when dictation is turned off. llama.cpp's server is run the same way, with a new key at every start instead of the random address, and stays 10 minutes because it takes longer to load. Downloading them is a future plan (14c). |
 | Cleanup | `dictation/clean.rs` | Rules, prompts and checks (section 14g) |
@@ -692,16 +692,30 @@ No new Rust dependencies were needed; everything comes from the `windows` crate 
 | D3 | Cleanup | Fillers and self-corrections handled; dictated questions and commands typed, not obeyed; falls back to raw text. **Built** |
 | D4 | Dictionary and history | A saved name comes out right in new dictations; an edit in the island offers to remember the word; tests cover correction versus rewrite. **Built** |
 | D5 | Settings and errors | Microphone, speech model and language can be picked; a missing engine, a missing model, no microphone and blocked microphone access each show a clear message. **Built.** No key, wrong key, offline and rate limit belong to an online provider, and there is none |
-| D6 | v1 release | Targets below measured; README updated |
+| D6 | v1 release | Targets below measured; README updated. **Built, apart from the user's own voice:** the voice test needs their recordings |
 | D7 | Learning in other apps (built early) | Works in Notepad, Chrome and Word; password fields never read; a frozen app does not freeze Notch |
 
 **Targets**
 
 | Target | Measured in the running app, December 2026 |
 |---|---|
-| Listening within 150 ms of the press | **Missed: 450 to 640 ms** with the laptop's own microphone, 20 to 60 ms with a virtual one. Windows takes about 440 ms to set the microphone up when nothing used it in the last seconds. The wave appears only once sound arrives, so waiting for it loses nothing. Preparing the stream ahead, without opening the microphone, brought it to about 230 ms in a trial; it has to cope with devices coming and going, so it is left for D6. |
+| Listening within 150 ms of the press | **Missed after a pause: 300 to 380 ms** with the laptop's own microphone (450 to 640 ms before D6), because it takes about 250 ms to power up. **35 ms** when it was used in the last seconds, 45 to 70 ms with a virtual one. The wave appears only once sound arrives, and since D6 everything from then on is heard (below) |
 | Pasted within 1.5 s of release | With cleanup: 0.4 to 0.9 s for one sentence, 0.9 to 1.2 s for 11 to 16 seconds of speech with a correction in it. The first one after starting Notch took 0.6 to 1.9 s, or 4.3 s when it needed the text model before that was loaded. Without cleanup, 4.5 s for one of 108 seconds |
 | No added CPU while not dictating | Nothing runs then: no thread, no hook, no engine. Not measured separately |
+
+**The start of the microphone** (D6). Until then the first word was often lost. The driver's filters for noise and echo give pure silence for exactly 500 ms when they start, on the laptop's own microphone, every time. The wave was already there, so whoever talked right away was not heard.
+- Now the microphone is opened without those filters ("raw") first, and then the normal way as well. The raw sound is used until the normal one begins, 1 second at most. After that the recording is the same as before, with the filters.
+- Raw sound has the noise of the room in it. What is below 80 Hz is taken out, and "No sound from ..." judges that part by another limit.
+- A microphone that does not allow raw sound works as before.
+- Preparing the stream ahead, as planned, was measured again and brings nothing: 230 to 305 ms, no less than opening it. Only keeping the microphone open would be faster, and 14h rules that out.
+
+| 21 sentences, spoken 100 ms after the wave (computer voice Ravi, Hinglish model) | Words right |
+|---|---|
+| All of it heard | 86% |
+| Before: the first 500 ms silent | 69% |
+| Now: raw sound first, made quieter and noisier, with 30 ms heard twice where the two meet | 83% |
+
+The raw part was imitated for this table, from the noise measured in the room. A person talking into the laptop has not been tried yet.
 
 ### 14j. Open decisions
 
@@ -754,6 +768,14 @@ D4 and D5 (in a test copy, with Windows' computer voice Zira):
 | **Missing model** | Says so at the press, not after talking |
 | **Time** | Pasted 815 and 914 ms after letting go, with cleanup off |
 | **Not tried** | Microphone access blocked in Windows, and a PC with no microphone: only the mapping from error to message has a test |
+
+D6 (in a test copy, with the Hinglish model and Windows' computer voice Ravi):
+
+| Point | Result |
+|---|---|
+| **Laptop microphone** | First sound 300 to 377 ms after the press, after 40 seconds without use, and 35 ms right after another recording. None of it silent |
+| **Nothing said** | "No sound from ...", and nothing was pasted |
+| **Virtual microphone** | Five sentences pasted from their first word on, 0.6 to 0.8 s after letting go, with cleanup off. A press of 0.7 s, let go before the normal sound took over, gave its words too |
 
 **Only a person can check:** real voices, with real pauses, "um"s and Hinglish. The computer voices never hesitate.
 

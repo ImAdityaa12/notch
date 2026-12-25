@@ -1,19 +1,26 @@
 //! The microphone, as 16 kHz mono, which is what speech models take. Windows
 //! does the converting. The sound stays in memory.
+//!
+//! Laptop microphones run through the driver's own noise and echo filters, and
+//! those can give pure silence while they start: half a second on the laptop
+//! this was measured on. Someone who talks as soon as they see the wave would
+//! lose a word. So the microphone is opened twice, first without the filters
+//! ("raw") for that opening, and then the normal way for everything after it.
 
 use std::time::Duration;
 
 use serde::Serialize;
 use windows::{
-    core::{Error, HSTRING},
+    core::{Error, Interface, HSTRING},
     Win32::{
         Devices::FunctionDiscovery::PKEY_Device_FriendlyName,
-        Foundation::{CloseHandle, E_ACCESSDENIED, ERROR_NOT_FOUND, HANDLE, WAIT_OBJECT_0},
+        Foundation::{CloseHandle, E_ACCESSDENIED, ERROR_NOT_FOUND, HANDLE},
         Media::Audio::{
-            eCapture, eConsole, IAudioCaptureClient, IAudioClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
-            AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_E_DEVICE_IN_USE, AUDCLNT_SHAREMODE_SHARED,
-            AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
-            AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, DEVICE_STATE_ACTIVE, WAVEFORMATEX, WAVE_FORMAT_PCM,
+            eCapture, eConsole, AudioCategory_Other, AudioClientProperties, IAudioCaptureClient, IAudioClient,
+            IAudioClient2, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, AUDCLNT_BUFFERFLAGS_SILENT,
+            AUDCLNT_E_DEVICE_IN_USE, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
+            AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, AUDCLNT_STREAMOPTIONS_RAW,
+            DEVICE_STATE_ACTIVE, WAVEFORMATEX, WAVE_FORMAT_PCM,
         },
         System::{
             Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED, STGM_READ},
@@ -23,9 +30,23 @@ use windows::{
 };
 
 pub const RATE: usize = 16_000;
-/// The buffer Windows keeps for us, in 100 ns units: ample, since it is
-/// emptied every few milliseconds.
-const BUFFER: i64 = 2_000_000;
+/// The buffer Windows keeps for us, in 100 ns units. A second, because opening
+/// the normal stream holds up emptying the raw one for a moment.
+const BUFFER: i64 = 10_000_000;
+/// The raw stream gets this long, in milliseconds, for its first sound before
+/// the normal one is opened too.
+const FIRST_MS: u32 = 50;
+/// The normal stream takes over after this many samples, even if it is still
+/// silent: then the room is.
+const OPENING: usize = RATE;
+/// Muted samples are not all 0: Windows' converter turns some into 1 or -1.
+const MUTED: u16 = 2;
+/// Nothing in the normal sound is louder than this: nobody spoke, or the
+/// microphone is muted.
+const SILENT: f32 = 0.0003;
+/// The same for raw sound, which has the noise of the room in it: up to 0.002
+/// in a quiet one.
+const ROOM: f32 = 0.005;
 /// How often to look at the keys, at least.
 const POLL_MS: u32 = 10;
 /// One level reading covers this many samples: 20 a second.
@@ -85,8 +106,18 @@ pub fn list() -> Vec<Microphone> {
 
 pub struct Recording {
     pub samples: Vec<i16>,
+    /// How many of them, at the start, are raw.
+    opening: usize,
     /// What Windows calls the microphone.
     pub device: String,
+}
+
+impl Recording {
+    /// Nobody spoke, or the microphone heard nothing.
+    pub fn is_silent(&self) -> bool {
+        let (raw, normal) = self.samples.split_at(self.opening);
+        loudest(raw) < ROOM && loudest(normal) < SILENT
+    }
 }
 
 /// What happens while recording, told to the caller.
@@ -99,11 +130,17 @@ pub trait Listener {
     fn go_on(&mut self, samples: usize) -> bool;
 }
 
-/// Stops the stream however the recording ends, so the microphone never
-/// stays open.
+/// One way of listening to the microphone. Stops however the recording ends, so
+/// the microphone never stays open.
 struct Stream {
     client: IAudioClient,
+    capture: IAudioCaptureClient,
     ready: HANDLE,
+    samples: Vec<i16>,
+    /// When the first sample was taken, on Windows' clock, in 100 ns units.
+    since: u64,
+    /// Only for the raw one.
+    rumble: Option<Rumble>,
 }
 
 impl Drop for Stream {
@@ -112,6 +149,85 @@ impl Drop for Stream {
             let _ = self.client.Stop();
             let _ = CloseHandle(self.ready);
         }
+    }
+}
+
+impl Stream {
+    /// Open the microphone and start listening. `raw`: without the driver's
+    /// filters, which not every microphone allows.
+    unsafe fn open(device: &IMMDevice, raw: bool) -> windows::core::Result<Self> {
+        unsafe {
+            let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
+            if raw {
+                client.cast::<IAudioClient2>()?.SetClientProperties(&AudioClientProperties {
+                    cbSize: size_of::<AudioClientProperties>() as u32,
+                    bIsOffload: false.into(),
+                    eCategory: AudioCategory_Other,
+                    Options: AUDCLNT_STREAMOPTIONS_RAW,
+                })?;
+            }
+            let format = WAVEFORMATEX {
+                wFormatTag: WAVE_FORMAT_PCM as u16,
+                nChannels: 1,
+                nSamplesPerSec: RATE as u32,
+                nAvgBytesPerSec: RATE as u32 * 2,
+                nBlockAlign: 2,
+                wBitsPerSample: 16,
+                cbSize: 0,
+            };
+            client.Initialize(
+                AUDCLNT_SHAREMODE_SHARED,
+                AUDCLNT_STREAMFLAGS_EVENTCALLBACK
+                    | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
+                    | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+                BUFFER,
+                0,
+                &format,
+                None,
+            )?;
+            let stream = Self {
+                capture: client.GetService()?,
+                client,
+                ready: CreateEventW(None, false, false, None)?,
+                samples: Vec::with_capacity(RATE * if raw { 2 } else { 15 }),
+                since: 0,
+                rumble: raw.then(Rumble::default),
+            };
+            stream.client.SetEventHandle(stream.ready)?;
+            stream.client.Start()?;
+            Ok(stream)
+        }
+    }
+
+    /// Until there is new sound, or this many milliseconds.
+    fn wait(&self, ms: u32) {
+        unsafe {
+            WaitForSingleObject(self.ready, ms);
+        }
+    }
+
+    /// Move everything that has arrived into `samples`.
+    fn drain(&mut self) -> windows::core::Result<()> {
+        let before = self.samples.len();
+        unsafe {
+            while self.capture.GetNextPacketSize()? > 0 {
+                let (mut data, mut frames, mut flags, mut taken) = (std::ptr::null_mut(), 0, 0, 0);
+                self.capture.GetBuffer(&mut data, &mut frames, &mut flags, None, Some(&mut taken))?;
+                if self.samples.is_empty() {
+                    self.since = taken;
+                }
+                if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
+                    self.samples.resize(self.samples.len() + frames as usize, 0);
+                } else {
+                    self.samples.extend_from_slice(std::slice::from_raw_parts(data.cast::<i16>(), frames as usize));
+                }
+                self.capture.ReleaseBuffer(frames)?;
+            }
+        }
+        if let Some(rumble) = &mut self.rumble {
+            rumble.remove(&mut self.samples[before..]);
+        }
+        Ok(())
     }
 }
 
@@ -128,74 +244,95 @@ pub fn record(device: Option<&str>, listener: &mut dyn Listener) -> Result<Recor
             Some(device) => device,
             None => devices.GetDefaultAudioEndpoint(eCapture, eConsole)?,
         };
-        let stream = Stream { client: device.Activate(CLSCTX_ALL, None)?, ready: CreateEventW(None, false, false, None)? };
-        let client = &stream.client;
-        let format = WAVEFORMATEX {
-            wFormatTag: WAVE_FORMAT_PCM as u16,
-            nChannels: 1,
-            nSamplesPerSec: RATE as u32,
-            nAvgBytesPerSec: RATE as u32 * 2,
-            nBlockAlign: 2,
-            wBitsPerSample: 16,
-            cbSize: 0,
-        };
-        client.Initialize(
-            AUDCLNT_SHAREMODE_SHARED,
-            AUDCLNT_STREAMFLAGS_EVENTCALLBACK
-                | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
-                | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
-            BUFFER,
-            0,
-            &format,
-            None,
-        )?;
-        client.SetEventHandle(stream.ready)?;
-        let capture: IAudioCaptureClient = client.GetService()?;
-        client.Start()?;
-
-        let mut samples: Vec<i16> = Vec::with_capacity(RATE * 15);
-        let mut told = 0;
-        while listener.go_on(samples.len()) {
-            if WaitForSingleObject(stream.ready, POLL_MS) != WAIT_OBJECT_0 {
-                continue;
+        let mut started = false;
+        // Without it the start may be silent, but the recording still works.
+        let mut opening = Stream::open(&device, true).ok();
+        if let Some(raw) = &mut opening {
+            raw.wait(FIRST_MS);
+            if raw.drain().is_ok() && !raw.samples.is_empty() {
+                started = true;
+                listener.started();
             }
-            let before = samples.len();
-            if drain(&capture, &mut samples).is_err() {
+        }
+        let mut stream = Stream::open(&device, false)?;
+        let mut joined = 0;
+        let mut told = 0;
+        loop {
+            let so_far = &opening.as_ref().unwrap_or(&stream).samples;
+            if !listener.go_on(so_far.len()) {
+                break;
+            }
+            stream.wait(POLL_MS);
+            let gone = stream.drain().is_err() | opening.as_mut().is_some_and(|raw| raw.drain().is_err());
+            if let Some(raw) = &opening {
+                if let Some(at) = awake(&stream.samples) {
+                    joined = until(raw, &stream, at);
+                    stream.samples.splice(..at, raw.samples[..joined].iter().copied());
+                    opening = None;
+                }
+            }
+            let so_far = &opening.as_ref().unwrap_or(&stream).samples;
+            if gone {
                 // Unplugged in the middle: use what was said so far.
-                if samples.is_empty() {
+                if so_far.is_empty() {
                     return Err(MicFault::Other);
                 }
                 break;
             }
-            if before == 0 && !samples.is_empty() {
+            if !started && !so_far.is_empty() {
+                started = true;
                 listener.started();
             }
-            if samples.len() - told >= LEVEL {
-                listener.level(rms(&samples[samples.len() - LEVEL..]));
-                told = samples.len();
+            if so_far.len().saturating_sub(told) >= LEVEL {
+                listener.level(rms(&so_far[so_far.len() - LEVEL..]));
+                told = so_far.len();
             }
         }
         // The end of the last word may still be waiting.
-        let _ = drain(&capture, &mut samples);
-        drop(stream);
-        Ok(Recording { samples, device: name(&device).unwrap_or_default() })
+        let mut last = opening.filter(|raw| !raw.samples.is_empty()).unwrap_or(stream);
+        let _ = last.drain();
+        let samples = std::mem::take(&mut last.samples);
+        let opening = if last.rumble.is_some() { samples.len() } else { joined };
+        drop(last);
+        Ok(Recording { samples, opening, device: name(&device).unwrap_or_default() })
     }
 }
 
-/// Move everything that has arrived into `samples`.
-unsafe fn drain(capture: &IAudioCaptureClient, samples: &mut Vec<i16>) -> windows::core::Result<()> {
-    unsafe {
-        while capture.GetNextPacketSize()? > 0 {
-            let (mut data, mut frames, mut flags) = (std::ptr::null_mut(), 0, 0);
-            capture.GetBuffer(&mut data, &mut frames, &mut flags, None, None)?;
-            if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
-                samples.resize(samples.len() + frames as usize, 0);
-            } else {
-                samples.extend_from_slice(std::slice::from_raw_parts(data.cast::<i16>(), frames as usize));
-            }
-            capture.ReleaseBuffer(frames)?;
+/// Where the normal stream has really begun to hear: at its first sound, or
+/// here, when it was silent for longer than any filter takes to start.
+fn awake(samples: &[i16]) -> Option<usize> {
+    let sound = samples.iter().position(|s| s.unsigned_abs() > MUTED);
+    sound.or((samples.len() >= OPENING).then_some(samples.len()))
+}
+
+/// How much of the raw sound comes before the normal stream's sample `at`.
+fn until(raw: &Stream, normal: &Stream, at: usize) -> usize {
+    before(normal.since as i64 - raw.since as i64, at).min(raw.samples.len())
+}
+
+/// `later`: how much later the normal sound begins, in 100 ns units.
+fn before(later: i64, at: usize) -> usize {
+    usize::try_from(later * RATE as i64 / 10_000_000 + at as i64).unwrap_or(0)
+}
+
+/// Takes out what is too low for a voice, below about 80 Hz: fans, the desk,
+/// and the jolt of a microphone switching on. In raw sound it can be louder
+/// than the rest of a quiet room. A first-order high-pass filter.
+#[derive(Default)]
+struct Rumble {
+    last: Option<f32>,
+    out: f32,
+}
+
+impl Rumble {
+    fn remove(&mut self, samples: &mut [i16]) {
+        const KEEP: f32 = 0.969;
+        for s in samples {
+            let new = *s as f32;
+            self.out = KEEP * (self.out + new - self.last.unwrap_or(new));
+            self.last = Some(new);
+            *s = self.out as i16;
         }
-        Ok(())
     }
 }
 
@@ -322,28 +459,90 @@ mod tests {
     }
 
     #[test]
+    fn the_normal_sound_takes_over_where_it_begins() {
+        let mut normal = vec![1i16; RATE / 2];
+        assert_eq!(awake(&normal), None);
+        normal.extend([900, -900]);
+        assert_eq!(awake(&normal), Some(RATE / 2));
+        assert_eq!(awake(&vec![0; OPENING]), Some(OPENING));
+        assert_eq!(awake(&[]), None);
+    }
+
+    #[test]
+    fn the_opening_ends_where_the_rest_begins() {
+        // The normal sound begins 1 ms (16 samples) after the raw one, and is
+        // muted for 4 samples.
+        assert_eq!(before(10_000, 4), 20);
+        assert_eq!(before(0, 0), 0);
+        // Raw sound that began later has nothing to add.
+        assert_eq!(before(-1_000_000, 4), 0);
+    }
+
+    #[test]
+    fn room_noise_is_not_speech() {
+        let recording = |raw: f32, normal: f32| {
+            let mut samples = tone(raw);
+            samples.extend(tone(normal));
+            Recording { samples, opening: RATE, device: String::new() }
+        };
+        assert!(recording(0.003, 0.0).is_silent());
+        // One word at the very start, or later.
+        assert!(!recording(0.03, 0.0).is_silent());
+        assert!(!recording(0.003, 0.01).is_silent());
+        // A microphone without the raw kind is judged as before.
+        let quiet = Recording { samples: tone(0.003), opening: 0, device: String::new() };
+        assert!(!quiet.is_silent());
+        assert!(Recording { samples: Vec::new(), opening: 0, device: String::new() }.is_silent());
+    }
+
+    #[test]
+    fn rumble_goes_and_a_voice_stays() {
+        let wave = |hz: f32| -> Vec<i16> {
+            let step = hz * std::f32::consts::TAU / RATE as f32;
+            (0..RATE).map(|i| ((i as f32 * step).sin() * 3000.0) as i16 + 500).collect()
+        };
+        let kept = |hz| {
+            let mut sound = wave(hz);
+            // As it arrives, in packets.
+            let mut rumble = Rumble::default();
+            sound.chunks_mut(160).for_each(|c| rumble.remove(c));
+            assert!(sound[0].abs() < 10, "no jolt at the start");
+            rms(&sound[RATE / 2..]) / (3000.0 / 32768.0 / 2f32.sqrt())
+        };
+        assert!(kept(10.0) < 0.2, "{}", kept(10.0));
+        assert!(kept(300.0) > 0.9, "{}", kept(300.0));
+    }
+
+    #[test]
     fn lengths() {
         assert_eq!(length(&tone(0.5)), Duration::from_secs(1));
         assert_eq!(length(&[]), Duration::ZERO);
         assert_eq!(rms(&[]), 0.0);
     }
 
-    /// By hand, with the real microphone: how loud is this room?
+    /// By hand, with the real microphone: how loud is this room, how soon does
+    /// the sound come, and is any of it silent? Do not talk.
     /// `cargo test the_room -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn the_room() {
-        struct ThreeSeconds;
+        struct ThreeSeconds(std::time::Instant, Option<Duration>);
         impl Listener for ThreeSeconds {
-            fn started(&mut self) {}
+            fn started(&mut self) {
+                self.1 = Some(self.0.elapsed());
+            }
             fn level(&mut self, _: f32) {}
             fn go_on(&mut self, samples: usize) -> bool {
                 samples < RATE * 3
             }
         }
-        let start = std::time::Instant::now();
-        let r = record(None, &mut ThreeSeconds).unwrap();
-        println!("{}: loudest {:.5}, overall {:.5}, took {:?}", r.device, loudest(&r.samples), rms(&r.samples), start.elapsed());
+        let mut listener = ThreeSeconds(std::time::Instant::now(), None);
+        let r = record(None, &mut listener).unwrap();
+        let muted = r.samples.iter().take_while(|s| s.unsigned_abs() <= MUTED).count();
+        println!("{}: first sound after {:?}, silent for {} ms", r.device, listener.1.unwrap(), muted * 1000 / RATE);
+        println!("loudest {:.5}, raw for {} ms, silent {}, took {:?}", loudest(&r.samples), r.opening * 1000 / RATE, r.is_silent(), listener.0.elapsed());
+        let parts: Vec<String> = r.samples.chunks(RATE / 10).map(|c| format!("{:.4}", rms(c))).collect();
+        println!("each 100 ms: {}", parts.join(" "));
     }
 
     /// By hand: what settings would offer.

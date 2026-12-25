@@ -48,9 +48,6 @@ use crate::{bus::publish, island, settings, sources::clipboard};
 const TAP: Duration = Duration::from_millis(300);
 /// A recording ends by itself here.
 const LONGEST: usize = 5 * 60 * mic::RATE;
-/// Nothing in the recording is louder than this: nobody spoke, or the
-/// microphone is muted.
-const SILENT: f32 = 0.0003;
 /// The cleanup and the tone together get this long. Then the text is pasted as
 /// far as it is.
 const POLISH: Duration = Duration::from_secs(3);
@@ -332,7 +329,7 @@ fn listen(app: &AppHandle, pressed: Instant, target: Target, combo: Combo, guard
             return flash(app, View::reason("failed", reason), 5000);
         }
     };
-    if mic::loudest(&recording.samples) < SILENT {
+    if recording.is_silent() {
         let device = Some(recording.device).filter(|d| !d.is_empty());
         return flash(app, View { device, ..View::reason("silent", "silent") }, 3000);
     }
