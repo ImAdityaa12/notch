@@ -69,6 +69,12 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
+/* The large window (src/desk) is a normal one, not see-through. */
+html.desk {
+  background: var(--color-island);
+  color-scheme: dark;
+}
+
 /* Focus rings for keyboard users only. In the base layer, so a field that
    shows focus its own way (the app search box) can turn it off. */
 @layer base {
@@ -110,6 +116,13 @@ button {
   --color-raised-2: rgb(255 255 255 / 0.11);
   --color-raised-3: rgb(255 255 255 / 0.17);
   --color-hairline: rgb(255 255 255 / 0.1);
+}
+
+/* In the large window the quiet text lies on more of the picture, bright parts
+   too: white that lets some of it through is easier to read there than grey. */
+html.desk.glass {
+  --color-fg-2: rgb(255 255 255 / 0.78);
+  --color-fg-muted: rgb(255 255 255 / 0.58);
 }
 
 .glass-surface {

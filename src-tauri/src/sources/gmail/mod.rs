@@ -6,12 +6,20 @@
 //! here writes mail, addresses or tokens to a log, and tokens never go
 //! through the event bus.
 
+mod api;
+mod body;
+pub mod calendar;
+mod compose;
+pub mod desk;
 mod http;
 mod oauth;
+pub mod outbox;
 mod sync;
 mod vault;
 
+pub(crate) use body::Message;
 pub(crate) use oauth::random;
+pub(crate) use sync::Mail;
 
 use std::{
     collections::HashMap,
@@ -34,9 +42,10 @@ use windows::Win32::System::{
 };
 
 use self::{
+    api::Api,
     http::WebHttp,
     oauth::Client,
-    sync::{Mail, Sync},
+    sync::{Change, Sync},
     vault::{Credentials, Grant, Vault, CLIENT_SECRET},
 };
 use crate::{
@@ -79,10 +88,12 @@ pub enum Fail {
     Blocked,
     /// Google is slow, over a limit or down for the moment.
     Busy,
+    /// Gmail does not take this: a wrong address, a file that is too large.
+    Refused,
 }
 
 impl Fail {
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Fail::Offline => "offline",
             Fail::SignIn => "signin",
@@ -90,6 +101,7 @@ impl Fail {
             Fail::Api => "api",
             Fail::Blocked => "blocked",
             Fail::Busy => "busy",
+            Fail::Refused => "refused",
         }
     }
 
@@ -105,8 +117,20 @@ impl Fail {
 #[serde(rename_all = "camelCase")]
 struct SignIn {
     waiting: bool,
+    /// The account it is for. None when adding one.
+    email: Option<String>,
     /// Why the last one did not work.
     error: Option<&'static str>,
+    /// Google's page, while it waits for the person. It can be opened again.
+    #[serde(skip)]
+    page: Option<String>,
+}
+
+impl SignIn {
+    /// Whether it is under way for this account already.
+    fn is_for(&self, email: Option<&str>) -> bool {
+        self.waiting && self.email.as_deref() == email
+    }
 }
 
 struct View {
@@ -119,6 +143,8 @@ enum Msg {
     Check,
     /// The sign-in or the client changed.
     Renewed,
+    /// The person changed this in the mail window.
+    Changed(Change),
 }
 
 struct Worker {
@@ -132,6 +158,8 @@ struct Worker {
 struct Inner {
     workers: HashMap<String, Worker>,
     views: HashMap<String, View>,
+    /// For the mail window: each account's calls, apart from the checks.
+    apis: HashMap<String, Arc<Mutex<desk::Real>>>,
     /// How many workers were started, to spread out their checks.
     started: u64,
     /// The user's own client has a secret here.
@@ -192,7 +220,7 @@ fn spawn_worker(app: &AppHandle, inner: &mut Inner, email: String) {
         }
         let Ok(http) = WebHttp::new() else { return };
         thread::sleep(delay);
-        work(&app, Sync::new(&email, client(&app), http, VAULT), &rx, &alive, phase);
+        work(&app, Sync::new(Api::new(&email, client(&app), http, VAULT)), &rx, &alive, phase);
     });
 }
 
@@ -213,9 +241,14 @@ fn work(
         match rx.recv_timeout(Duration::from_secs(1)) {
             Ok(Msg::Check) => force |= !stopped,
             Ok(Msg::Renewed) => {
-                sync.client = client(app);
-                sync.reset_access();
+                sync.api.client = client(app);
+                sync.api.reset();
                 (stopped, force) = (false, true);
+            }
+            Ok(Msg::Changed(change)) => {
+                if sync.change(&change) {
+                    set_view(app, &sync.api.email, alive, status, sync.mails.clone());
+                }
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
@@ -223,7 +256,7 @@ fn work(
         if !settings::enabled(app, |m| m.mail) {
             if last.is_some() {
                 sync.forget();
-                set_view(app, &sync.email, alive, "loading", Vec::new());
+                set_view(app, &sync.api.email, alive, "loading", Vec::new());
             }
             (last, status) = (None, "loading");
             continue;
@@ -250,7 +283,7 @@ fn work(
         };
         if changed || next != status {
             status = next;
-            set_view(app, &sync.email, alive, next, sync.mails.clone());
+            set_view(app, &sync.api.email, alive, next, sync.mails.clone());
         }
         announce(app, alive, fresh);
     }
@@ -399,6 +432,7 @@ pub fn mail_set_client(app: AppHandle, id: String, secret: String) -> Result<(),
     let mut inner = hub.lock();
     inner.has_secret = matches!(VAULT.get(CLIENT_SECRET), Ok(Some(_)));
     inner.sign_in.error = None;
+    inner.apis.clear();
     for w in inner.workers.values() {
         let _ = w.tx.send(Msg::Renewed);
     }
@@ -412,14 +446,21 @@ fn is_client_id(id: &str) -> bool {
 }
 
 /// Add an account, or sign in to one again (`email`). Google's page opens in
-/// the browser; the result shows up in `mail://state`.
+/// the browser; the result shows up in `mail://state`. Asked again while it
+/// waits, the same page opens once more, so either tab can finish it.
 #[tauri::command(async)]
 pub fn mail_sign_in(app: AppHandle, email: Option<String>) {
     let attempt = {
         let hub = app.state::<Hub>();
         let mut inner = hub.lock();
+        if inner.sign_in.is_for(email.as_deref()) {
+            if let Some(page) = inner.sign_in.page.clone() {
+                crate::shelf::open_path(page);
+            }
+            return;
+        }
         inner.attempt += 1;
-        inner.sign_in = SignIn { waiting: true, error: None };
+        inner.sign_in = SignIn { waiting: true, email: email.clone(), ..Default::default() };
         show(&app, &inner);
         inner.attempt
     };
@@ -432,7 +473,7 @@ pub fn mail_sign_in(app: AppHandle, email: Option<String>) {
         let mut inner = hub.lock();
         // Cancelled, or replaced by a newer one that is still open.
         if inner.attempt == attempt {
-            inner.sign_in = SignIn { waiting: false, error: result.err() };
+            inner.sign_in = SignIn { email, error: result.err(), ..Default::default() };
             show(&app, &inner);
         }
     });
@@ -458,11 +499,20 @@ fn sign_in(app: &AppHandle, attempt: u64, hint: Option<&str>) -> Result<(), &'st
     let redirect = format!("http://127.0.0.1:{port}");
     let (verifier, state) = oauth::random().zip(oauth::random()).ok_or("failed")?;
     let challenge = oauth::challenge(&verifier).ok_or("failed")?;
-    crate::shelf::open_path(oauth::auth_url(&client.id, &redirect, &state, &challenge, hint));
-
+    let page = oauth::auth_url(&client.id, &redirect, &state, &challenge, hint, settings::get(app).calendar.on);
     let gone = || app.state::<Hub>().lock().attempt != attempt;
+    let keep = |page: Option<String>| {
+        let hub = app.state::<Hub>();
+        let mut inner = hub.lock();
+        if inner.attempt == attempt {
+            inner.sign_in.page = page;
+        }
+    };
+    keep(Some(page.clone()));
+    crate::shelf::open_path(page);
     let code = oauth::wait_for_code(&listener, &state, SIGN_IN_LIMIT, gone)?;
     drop(listener);
+    keep(None);
     let tokens = oauth::exchange(&http, &client, &code, &verifier, &redirect)?;
     let email = sync::read_address(&http, &tokens.access)?;
     if gone() {
@@ -475,12 +525,14 @@ fn sign_in(app: &AppHandle, attempt: u64, hint: Option<&str>) -> Result<(), &'st
     settings::update(app, |s| add_account(&mut s.mail.accounts, &email));
     let hub = app.state::<Hub>();
     let mut inner = hub.lock();
+    inner.apis.remove(&email);
     match inner.workers.get(&email) {
         Some(w) => {
             let _ = w.tx.send(Msg::Renewed);
         }
         None => spawn_worker(app, &mut inner, email),
     }
+    calendar::look_again();
     Ok(())
 }
 
@@ -536,12 +588,24 @@ pub fn mail_remove(app: AppHandle, email: String) -> Result<bool, &'static str> 
             w.alive.store(false, Ordering::SeqCst);
         }
         inner.views.remove(&email);
+        inner.apis.remove(&email);
         inner.outbox.retain(|m| m.account != email);
         settings::update(&app, |s| s.mail.accounts.retain(|a| a.email != email));
         show(&app, &inner);
     }
+    calendar::look_again();
     let Some(grant) = grant else { return Ok(true) };
     Ok(WebHttp::new().is_ok_and(|http| oauth::revoke(&http, &grant.refresh)))
+}
+
+/// The latest inbox mails of all accounts.
+pub fn inbox(app: &AppHandle) -> Vec<Mail> {
+    app.state::<Hub>().lock().views.values().flat_map(|v| v.mails.clone()).collect()
+}
+
+/// Every account was looked at, or could not be.
+pub fn is_loaded(app: &AppHandle) -> bool {
+    app.state::<Hub>().lock().views.values().all(|v| v.status != "loading")
 }
 
 /// Look for new mail now (the Mail tab was opened).
@@ -571,6 +635,7 @@ pub fn mail_help(page: String) {
     let url = match page.as_str() {
         "project" => "https://console.cloud.google.com/projectcreate",
         "api" => "https://console.cloud.google.com/apis/library/gmail.googleapis.com",
+        "calendar-api" => "https://console.cloud.google.com/apis/library/calendar-json.googleapis.com",
         "consent" => "https://console.cloud.google.com/auth/overview",
         "publish" => "https://console.cloud.google.com/auth/audience",
         "client" => "https://console.cloud.google.com/auth/clients",
@@ -586,6 +651,17 @@ mod tests {
 
     fn quiet(from: &str, to: &str) -> Quiet {
         Quiet { on: true, from: from.into(), to: to.into() }
+    }
+
+    #[test]
+    fn a_sign_in_is_for_one_account() {
+        let one = SignIn { waiting: true, email: Some("a@x.com".into()), page: Some("https://secret".into()), ..Default::default() };
+        assert!(one.is_for(Some("a@x.com")) && !one.is_for(Some("b@x.com")) && !one.is_for(None));
+        let adding = SignIn { waiting: true, ..Default::default() };
+        assert!(adding.is_for(None) && !adding.is_for(Some("a@x.com")));
+        assert!(!SignIn { email: Some("a@x.com".into()), ..Default::default() }.is_for(Some("a@x.com")));
+        // The page's address stays in Rust.
+        assert_eq!(json!(one), json!({ "waiting": true, "email": "a@x.com", "error": null }));
     }
 
     #[test]

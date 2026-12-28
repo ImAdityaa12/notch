@@ -1,6 +1,6 @@
 //! Shortcuts that work from anywhere: app search (Ctrl+K), hold to talk
-//! (Ctrl+Shift+Space) and hold to edit (Alt+Win), unless the user picks
-//! others in settings, or none.
+//! (Ctrl+Shift+Space), hold to edit (Alt+Win), and marking a moment of a call
+//! (Ctrl+Alt+M), unless the user picks others in settings, or none.
 //!
 //! A hotkey registered with Windows belongs to the thread that registered
 //! it, and arrives there as a message. One thread owns them all, waits for
@@ -26,7 +26,7 @@ use windows::Win32::{
     },
 };
 
-use crate::{bus::publish, dictation, settings::Settings};
+use crate::{bus::publish, dictation, meeting, settings::Settings};
 
 /// The thread that owns the hotkeys; 0 until it has started.
 static THREAD: AtomicU32 = AtomicU32::new(0);
@@ -91,7 +91,7 @@ impl Slot {
     }
 }
 
-fn slots() -> [Slot; 3] {
+fn slots() -> [Slot; 4] {
     [
         Slot::new(1, |s| &s.palette_hotkey, "palette://hotkey-status", |app, _| {
             crate::island::take_keyboard(app);
@@ -111,6 +111,13 @@ fn slots() -> [Slot; 3] {
             "dictation://edit-hotkey-status",
             |app, msg| dictation::press(app, combo(msg), dictation::Purpose::Edit),
         ) },
+        // Only during a call: the rest of the time other apps can use the keys.
+        Slot::new(
+            4,
+            |s| if meeting::is_on() { &s.meeting.mark_hotkey } else { "" },
+            "meeting://mark-hotkey-status",
+            |_, _| meeting::meeting_mark(),
+        ),
     ]
 }
 
@@ -309,11 +316,14 @@ mod tests {
 
     #[test]
     fn each_shortcut_has_its_own_number_and_event() {
-        let [a, b, c] = slots();
-        for (x, y) in [(&a, &b), (&b, &c), (&a, &c)] {
-            assert!(x.ids().all(|id| !y.ids().contains(&id)));
-            assert_ne!(x.event, y.event);
+        let all = slots();
+        for (i, x) in all.iter().enumerate() {
+            for y in &all[i + 1..] {
+                assert!(x.ids().all(|id| !y.ids().contains(&id)));
+                assert_ne!(x.event, y.event);
+            }
         }
+        let [a, b, c, d] = all;
         // Dictation is off until the user turns it on, and holds no keys.
         let mut s = Settings::default();
         assert_eq!((b.key)(&s), "");
@@ -323,5 +333,8 @@ mod tests {
         assert_eq!((c.key)(&s), "");
         assert!(parse(&s.dictation.edit_hotkey, true).is_some());
         assert_eq!((a.key)(&s), "Ctrl+K");
+        // No call is being recorded.
+        assert_eq!((d.key)(&s), "");
+        assert!(parse(&s.meeting.mark_hotkey, false).is_some());
     }
 }

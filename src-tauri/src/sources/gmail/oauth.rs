@@ -21,6 +21,9 @@ const AUTH: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN: &str = "https://oauth2.googleapis.com/token";
 const REVOKE: &str = "https://oauth2.googleapis.com/revoke";
 pub const SCOPE: &str = "https://www.googleapis.com/auth/gmail.modify";
+/// To look at appointments, and nothing more. The person can leave it out on
+/// Google's page and still have their mail.
+pub const CALENDAR: &str = "https://www.googleapis.com/auth/calendar.events.readonly";
 
 /// The Google client Notch signs in with: the user's own, or the built-in one.
 /// No `Debug`, so it cannot end up in a log by accident.
@@ -52,12 +55,13 @@ pub fn challenge(verifier: &str) -> Option<String> {
 }
 
 /// Google's account chooser, or straight to `hint` when signing in again.
-pub fn auth_url(client: &str, redirect: &str, state: &str, challenge: &str, hint: Option<&str>) -> String {
+pub fn auth_url(client: &str, redirect: &str, state: &str, challenge: &str, hint: Option<&str>, calendar: bool) -> String {
+    let scope = if calendar { format!("{SCOPE} {CALENDAR}") } else { SCOPE.into() };
     let mut fields = vec![
         ("client_id", client),
         ("redirect_uri", redirect),
         ("response_type", "code"),
-        ("scope", SCOPE),
+        ("scope", &scope),
         ("code_challenge", challenge),
         ("code_challenge_method", "S256"),
         ("state", state),
@@ -287,13 +291,14 @@ mod tests {
 
     #[test]
     fn sign_in_address() {
-        let url = auth_url("id.apps", "http://127.0.0.1:5000", "st", "ch", None);
+        let url = auth_url("id.apps", "http://127.0.0.1:5000", "st", "ch", None, false);
         assert!(url.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A5000&"));
         assert!(url.contains("scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fgmail.modify&"));
         assert!(url.contains("code_challenge_method=S256"));
         assert!(url.ends_with("prompt=select_account%20consent"));
-        let again = auth_url("id.apps", "http://127.0.0.1:5000", "st", "ch", Some("a+b@x.com"));
+        let again = auth_url("id.apps", "http://127.0.0.1:5000", "st", "ch", Some("a+b@x.com"), true);
         assert!(again.contains("login_hint=a%2Bb%40x.com"));
+        assert!(again.contains("gmail.modify%20https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcalendar.events.readonly&"));
     }
 
     fn visit(port: u16, path: &str) -> String {

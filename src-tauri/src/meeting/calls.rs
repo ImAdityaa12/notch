@@ -14,7 +14,7 @@ use windows::{
     Win32::{
         Foundation::{CloseHandle, S_OK},
         Media::Audio::{
-            eCapture, eRender, AudioSessionStateActive, AudioSessionStateExpired, IAudioSessionControl2,
+            eCapture, eRender, AudioSessionStateActive, AudioSessionStateExpired, EDataFlow, IAudioSessionControl2,
             IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
         },
         System::{
@@ -71,6 +71,26 @@ pub struct App {
     sound: bool,
 }
 
+/// What an app is made for.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Kind {
+    Meeting,
+    Chat,
+    Browser,
+    Other,
+}
+
+impl App {
+    pub fn kind(&self) -> Kind {
+        [Kind::Meeting, Kind::Chat, Kind::Browser, Kind::Other][rank(&self.exe)]
+    }
+
+    /// It plays sound now.
+    pub fn has_sound(&self) -> bool {
+        self.sound
+    }
+}
+
 /// All of it, at one moment.
 pub struct Audio {
     sessions: Vec<Session>,
@@ -86,7 +106,7 @@ pub fn read() -> Audio {
     let mut paths = HashMap::new();
     let mut path = |pid: u32| paths.entry(pid).or_insert_with(|| exe_path(pid)).clone();
     let mut sessions = Vec::new();
-    for (pid, mic, active) in open_sessions().unwrap_or_default() {
+    for (pid, mic, active) in open_sessions(&[eCapture, eRender]).unwrap_or_default() {
         let chain = chain(pid, |pid| processes.get(&pid).map(|p| p.parent), &mut path);
         let session = Session { chain, mic, active };
         // Notch itself, and the page it draws the island with.
@@ -235,13 +255,19 @@ fn processes() -> HashMap<u32, Process> {
     all
 }
 
+/// Whether any app uses a microphone now. Much quicker than `read`.
+pub fn is_listening() -> bool {
+    let me = std::process::id();
+    open_sessions(&[eCapture]).unwrap_or_default().iter().any(|(pid, _, active)| *active && *pid != me)
+}
+
 /// Every session: its process, the microphone if it is one, and whether it is
 /// in use at the moment.
-fn open_sessions() -> windows::core::Result<Vec<(u32, Option<String>, bool)>> {
+fn open_sessions(flows: &[EDataFlow]) -> windows::core::Result<Vec<(u32, Option<String>, bool)>> {
     let mut all = Vec::new();
     unsafe {
         let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-        for flow in [eCapture, eRender] {
+        for &flow in flows {
             let found = devices.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE)?;
             for i in 0..found.GetCount()? {
                 // One broken device must not hide the others.

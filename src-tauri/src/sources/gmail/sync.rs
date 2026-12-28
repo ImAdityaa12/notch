@@ -3,20 +3,21 @@
 
 use std::{
     collections::{BTreeSet, HashSet},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use serde::Serialize;
 use serde_json::Value;
 
 use super::{
+    api::{api_error, Api, API},
+    body,
     http::Http,
-    oauth::{self, Client},
+    oauth,
     vault::Vault,
     Fail,
 };
 
-const API: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
 /// How many inbox mails are kept per account.
 pub const KEEP: usize = 50;
 /// A new mail dated longer ago than this was moved in from elsewhere, not
@@ -30,19 +31,47 @@ const FRESH_MS: f64 = 2.0 * 24.0 * 3600.0 * 1000.0;
 pub struct Mail {
     pub account: String,
     pub id: String,
+    /// The conversation it is in.
+    pub thread: String,
     /// The sender's name, or the address when there is none.
     pub from: String,
     pub address: String,
+    /// The first names it was sent to, for the Sent folder.
+    pub to: String,
     pub subject: String,
+    /// Gmail's own first line of the text.
+    pub snippet: String,
     pub at_ms: f64,
     pub unread: bool,
+    pub starred: bool,
+    /// Very likely has files with it.
+    pub files: bool,
+    /// A newsletter or the like: it says how to unsubscribe.
+    #[serde(skip)]
+    pub bulk: bool,
     #[serde(skip)]
     pub labels: BTreeSet<String>,
 }
 
 impl Mail {
-    fn has(&self, label: &str) -> bool {
+    pub fn has(&self, label: &str) -> bool {
         self.labels.contains(label)
+    }
+
+    fn put(&mut self, label: &str, on: bool) {
+        if on {
+            self.labels.insert(label.into());
+        } else {
+            self.labels.remove(label);
+        }
+        self.unread = self.has("UNREAD");
+        self.starred = self.has("STARRED");
+    }
+
+    /// From a person or a company that means this reader, not everyone: not in
+    /// one of Gmail's tabs for adverts, social networks and forums.
+    pub fn is_personal(&self) -> bool {
+        !["CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_FORUMS", "SPAM", "TRASH", "DRAFT"].iter().any(|l| self.has(l))
     }
 
     /// Whether to announce it, for the account's choice in settings.
@@ -64,12 +93,8 @@ pub struct Step {
 }
 
 pub struct Sync<H, V> {
-    pub email: String,
-    pub client: Client,
+    pub api: Api<H, V>,
     pub mails: Vec<Mail>,
-    http: H,
-    vault: V,
-    access: Option<(String, Instant)>,
     /// How far into Gmail's list of changes this account is.
     position: Option<String>,
     /// There are older mails in the inbox than the ones kept.
@@ -78,31 +103,29 @@ pub struct Sync<H, V> {
 }
 
 impl<H: Http, V: Vault> Sync<H, V> {
-    pub fn new(email: &str, client: Client, http: H, vault: V) -> Self {
-        Self {
-            email: email.into(),
-            client,
-            mails: Vec::new(),
-            http,
-            vault,
-            access: None,
-            position: None,
-            more: false,
-            announced: HashSet::new(),
-        }
+    pub fn new(api: Api<H, V>) -> Self {
+        Self { api, mails: Vec::new(), position: None, more: false, announced: HashSet::new() }
     }
 
     /// Forget the mail (the module was switched off). What was announced is
     /// kept, so nothing is announced again.
     pub fn forget(&mut self) {
         self.mails.clear();
-        self.access = None;
+        self.api.reset();
         self.position = None;
     }
 
-    /// Signed in again, or another client: get a new access token.
-    pub fn reset_access(&mut self) {
-        self.access = None;
+    /// The person changed this in Notch, and Gmail has agreed. It shows at once
+    /// instead of at the next check, which then finds nothing new in it.
+    pub fn change(&mut self, change: &Change) -> bool {
+        let before = self.mails.clone();
+        for m in self.mails.iter_mut().filter(|m| change.threads.contains(&m.thread) || change.ids.contains(&m.id)) {
+            for (label, on) in &change.labels {
+                m.put(label, *on);
+            }
+        }
+        self.tidy();
+        self.mails != before
     }
 
     /// Check once. A failure changes nothing, so the next check picks up
@@ -122,6 +145,7 @@ impl<H: Http, V: Vault> Sync<H, V> {
         // The position is read before the list, so a mail that arrives in
         // between shows up as a change instead of being missed.
         let position = self
+            .api
             .get("/profile")?
             .and_then(|p| p["historyId"].as_str().filter(|h| is_number(h)).map(String::from))
             .ok_or(Fail::Busy)?;
@@ -132,12 +156,9 @@ impl<H: Http, V: Vault> Sync<H, V> {
 
     /// Read the latest inbox mails again.
     fn refill(&mut self) -> Result<(), Fail> {
-        let list = self.get(&format!("/messages?labelIds=INBOX&maxResults={KEEP}"))?.ok_or(Fail::Busy)?;
+        let list = self.api.get(&format!("/messages?labelIds=INBOX&maxResults={KEEP}"))?.ok_or(Fail::Busy)?;
         let ids: Vec<String> = list["messages"].as_array().into_iter().flatten().filter_map(id_of).collect();
-        let mut mails = Vec::with_capacity(ids.len());
-        for id in &ids {
-            mails.extend(self.fetch(id)?);
-        }
+        let mails = fetch(&mut self.api, &ids)?;
         self.more = list["nextPageToken"].is_string();
         self.mails = mails;
         self.tidy();
@@ -154,7 +175,7 @@ impl<H: Http, V: Vault> Sync<H, V> {
             if let Some(token) = &page {
                 path.push_str(&format!("&pageToken={}", oauth::encode(token)));
             }
-            let Some(body) = self.get(&path)? else { return Ok(None) };
+            let Some(body) = self.api.get(&path)? else { return Ok(None) };
             changes.read(&body);
             page = body["nextPageToken"].as_str().map(String::from);
             if page.is_none() {
@@ -181,22 +202,14 @@ impl<H: Http, V: Vault> Sync<H, V> {
         }
         // Fetch first and change things after, so a lost connection halfway
         // leaves everything as it was.
-        let mut fetched = Vec::new();
-        for id in &wanted {
-            fetched.extend(self.fetch(id)?);
-        }
+        let fetched = fetch(&mut self.api, &wanted)?;
 
         let before = self.mails.clone();
         for change in &changes.labels {
             if let Some(m) = self.mails.iter_mut().find(|m| m.id == change.id) {
                 for label in &change.labels {
-                    if change.on {
-                        m.labels.insert(label.clone());
-                    } else {
-                        m.labels.remove(label);
-                    }
+                    m.put(label, change.on);
                 }
-                m.unread = m.has("UNREAD");
             }
         }
         self.mails.retain(|m| !changes.deleted.contains(&m.id));
@@ -226,51 +239,28 @@ impl<H: Http, V: Vault> Sync<H, V> {
         self.more |= self.mails.len() > KEEP;
         self.mails.truncate(KEEP);
     }
+}
 
-    /// One mail's labels, sender and subject. None when it is gone.
-    fn fetch(&mut self, id: &str) -> Result<Option<Mail>, Fail> {
-        let body = self.get(&format!(
-            "/messages/{id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&fields=id,labelIds,internalDate,payload/headers"
-        ))?;
-        Ok(body.and_then(|b| read_mail(&self.email, &b)))
-    }
+/// A change to some mails: labels that go on or off.
+#[derive(Clone, Default, Debug)]
+pub struct Change {
+    /// Whole conversations.
+    pub threads: Vec<String>,
+    /// Single mails.
+    pub ids: Vec<String>,
+    pub labels: Vec<(&'static str, bool)>,
+}
 
-    /// None is Gmail's "not found".
-    fn get(&mut self, path: &str) -> Result<Option<Value>, Fail> {
-        let url = format!("{API}{path}");
-        for again in [false, true] {
-            let token = self.token()?;
-            let r = self.http.get(&url, &token).map_err(|_| Fail::Offline)?;
-            match r.status {
-                200 => return serde_json::from_str(&r.body).map(Some).map_err(|_| Fail::Busy),
-                404 => return Ok(None),
-                // The access token ended early: get another, once.
-                401 if !again => self.access = None,
-                status => return Err(api_error(status, &r.body)),
-            }
-        }
-        Err(Fail::SignIn)
-    }
-
-    fn token(&mut self) -> Result<String, Fail> {
-        if let Some((token, until)) = &self.access {
-            if Instant::now() < *until {
-                return Ok(token.clone());
-            }
-        }
-        if self.client.id.is_empty() {
-            return Err(Fail::Client);
-        }
-        let grant = self.vault.grant(&self.email).map_err(|_| Fail::Busy)?.ok_or(Fail::SignIn)?;
-        // Given to another Google client: only a new sign-in helps.
-        if grant.client != self.client.id {
-            return Err(Fail::SignIn);
-        }
-        let tokens = oauth::renew(&self.http, &self.client, &grant.refresh)?;
-        let until = Instant::now() + tokens.expires.saturating_sub(Duration::from_secs(60));
-        self.access = Some((tokens.access.clone(), until));
-        Ok(tokens.access)
-    }
+/// These mails' labels, sender and subject, without the ones that are gone.
+pub fn fetch<H: Http, V: Vault>(api: &mut Api<H, V>, ids: &[String]) -> Result<Vec<Mail>, Fail> {
+    let paths: Vec<String> = ids
+        .iter()
+        .map(|id| {
+            format!("/messages/{id}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=List-Unsubscribe&fields=id,threadId,labelIds,snippet,internalDate,payload(mimeType,headers)")
+        })
+        .collect();
+    let email = api.email.clone();
+    Ok(api.get_many(&paths)?.iter().flatten().filter_map(|b| read_mail(&email, b)).collect())
 }
 
 /// The address a new sign-in belongs to.
@@ -288,17 +278,6 @@ pub fn read_address(http: &impl Http, access: &str) -> Result<String, &'static s
         .and_then(|v| v["emailAddress"].as_str().map(|e| e.trim().to_lowercase()))
         .filter(|e| e.contains('@') && e.len() < 255)
         .ok_or("failed")
-}
-
-fn api_error(status: u16, body: &str) -> Fail {
-    let says = |words: &[&str]| words.iter().any(|w| body.contains(w));
-    match status {
-        401 => Fail::SignIn,
-        403 if says(&["accessNotConfigured", "SERVICE_DISABLED"]) => Fail::Api,
-        403 if says(&["insufficientPermissions", "ACCESS_TOKEN_SCOPE_INSUFFICIENT"]) => Fail::SignIn,
-        403 if says(&["domainPolicy"]) => Fail::Blocked,
-        _ => Fail::Busy,
-    }
 }
 
 /* ---------- Reading Gmail's answers ---------- */
@@ -346,32 +325,43 @@ impl Changes {
     }
 }
 
-fn read_mail(account: &str, v: &Value) -> Option<Mail> {
-    let header = |name: &str| {
-        v["payload"]["headers"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|h| h["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(name)))
-            .and_then(|h| h["value"].as_str())
-            .unwrap_or_default()
-    };
+/// A header of a mail, or "".
+pub fn header<'a>(payload: &'a Value, name: &str) -> &'a str {
+    payload["headers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|h| h["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(name)))
+        .and_then(|h| h["value"].as_str())
+        .unwrap_or_default()
+}
+
+pub fn read_mail(account: &str, v: &Value) -> Option<Mail> {
+    let payload = &v["payload"];
     let labels: BTreeSet<String> = strings(&v["labelIds"]).into_iter().collect();
-    let (from, address) = read_sender(header("From"));
+    let (from, address) = read_sender(header(payload, "From"));
+    let to: Vec<String> = read_people(header(payload, "To")).into_iter().take(3).map(|(name, _)| name).collect();
+    let id = id_of(v)?;
     Some(Mail {
         account: account.into(),
-        id: id_of(v)?,
+        thread: v["threadId"].as_str().filter(|t| is_id(t)).unwrap_or(&id).into(),
+        id,
         from,
         address,
-        subject: plain(header("Subject"), 200),
+        to: to.join(", "),
+        subject: plain(header(payload, "Subject"), 200),
+        snippet: plain(&body::unescape(v["snippet"].as_str().unwrap_or_default()), 200),
         at_ms: v["internalDate"].as_str().and_then(|d| d.parse().ok()).unwrap_or(0.0),
         unread: labels.contains("UNREAD"),
+        starred: labels.contains("STARRED"),
+        files: payload["mimeType"].as_str() == Some("multipart/mixed"),
+        bulk: !header(payload, "List-Unsubscribe").is_empty(),
         labels,
     })
 }
 
 /// `"Priya Shah" <priya@example.com>` as a name and an address.
-fn read_sender(header: &str) -> (String, String) {
+pub fn read_sender(header: &str) -> (String, String) {
     let (name, address) = match header.rsplit_once('<') {
         Some((name, rest)) => (name, rest.split('>').next().unwrap_or_default()),
         None => ("", header),
@@ -383,22 +373,47 @@ fn read_sender(header: &str) -> (String, String) {
     (if name.is_empty() { address.clone() } else { name }, address)
 }
 
+/// Everyone in a To or Cc header. A comma can be inside a quoted name.
+pub fn read_people(header: &str) -> Vec<(String, String)> {
+    let mut all = Vec::new();
+    let (mut one, mut quoted, mut escaped) = (String::new(), false, false);
+    for c in header.chars().chain([',']) {
+        if c == ',' && !quoted {
+            let (name, address) = read_sender(&one);
+            if address.contains('@') {
+                all.push((name, address));
+            }
+            one.clear();
+            continue;
+        }
+        if c == '"' && !escaped {
+            quoted = !quoted;
+        }
+        escaped = c == '\\' && !escaped;
+        one.push(c);
+    }
+    all
+}
+
 /// One line of text. Drops control characters, and the invisible ones that
 /// reverse or hide text, which are used to disguise who a mail is from.
-fn plain(s: &str, max: usize) -> String {
+pub fn plain(s: &str, max: usize) -> String {
     let kept: String = s
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
-        .filter(|c| {
-            !matches!(c, '\u{061C}' | '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
-        })
+        .filter(|c| !is_invisible(*c))
         .collect();
     kept.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(max).collect()
 }
 
+/// Turns text around or takes up no room.
+pub fn is_invisible(c: char) -> bool {
+    matches!(c, '\u{00AD}' | '\u{034F}' | '\u{061C}' | '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
+}
+
 /// A mail's id. Gmail's are hexadecimal; anything else is not used, since
 /// ids go into addresses.
-fn id_of(v: &Value) -> Option<String> {
+pub fn id_of(v: &Value) -> Option<String> {
     v["id"].as_str().filter(|id| is_id(id)).map(String::from)
 }
 
@@ -410,7 +425,7 @@ fn is_number(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
 
-fn strings(v: &Value) -> Vec<String> {
+pub fn strings(v: &Value) -> Vec<String> {
     v.as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect()
 }
 
@@ -420,13 +435,14 @@ fn now_ms() -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::RefCell, collections::HashMap, rc::Rc};
+    use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
     use serde_json::json;
 
     use super::{
         super::{
             http::{Offline, Response},
+            oauth::Client,
             vault::Grant,
         },
         *,
@@ -551,6 +567,10 @@ mod tests {
             let body = json!({"access_token": format!("access-{}", g.renewed), "expires_in": 3600});
             Ok(Response { status: 200, body: body.to_string() })
         }
+
+        fn post_as(&self, _: &str, _: &str, _: &str, _: &str, _: Duration) -> Result<Response, Offline> {
+            unreachable!("checking for mail changes nothing")
+        }
     }
 
     #[derive(Clone, Default)]
@@ -575,7 +595,7 @@ mod tests {
         net.0.borrow_mut().position = 100;
         vault.put_grant(email, &Grant { refresh: "r".into(), client: "c".into() }).unwrap();
         let client = Client { id: "c".into(), secret: None };
-        (Sync::new(email, client, net.clone(), vault), net)
+        (Sync::new(Api::new(email, client, net.clone(), vault)), net)
     }
 
     fn ids(mails: &[Mail]) -> Vec<&str> {
@@ -716,7 +736,7 @@ mod tests {
         // Signed in again: it carries on where it was.
         net_a.0.borrow_mut().token_error = None;
         net_a.0.borrow_mut().receive("a1", NEW);
-        a.reset_access();
+        a.api.reset();
         assert_eq!(ids(&a.step().unwrap().fresh), ["a1"]);
     }
 
@@ -734,10 +754,10 @@ mod tests {
         net.0.borrow_mut().expired = 9;
         assert!(s.step().err() == Some(Fail::SignIn));
         net.0.borrow_mut().expired = 0;
-        s.client.id = "other".into();
-        s.reset_access();
+        s.api.client.id = "other".into();
+        s.api.reset();
         assert!(s.step().err() == Some(Fail::SignIn));
-        s.client.id = String::new();
+        s.api.client.id = String::new();
         assert!(s.step().err() == Some(Fail::Client));
     }
 
@@ -760,6 +780,35 @@ mod tests {
         assert_eq!(plain("abcdef", 3), "abc");
         // Markup is only text here, and stays that way in the UI.
         assert_eq!(plain("<b>hi</b>", 99), "<b>hi</b>");
+    }
+
+    #[test]
+    fn everyone_a_mail_went_to() {
+        let all = read_people(r#""Shah, Priya" <priya@x.com>, me@x.com, Jonas <j@x.com>, undisclosed-recipients:;"#);
+        let names: Vec<&str> = all.iter().map(|p| p.0.as_str()).collect();
+        assert_eq!(names, ["Shah, Priya", "me@x.com", "Jonas"]);
+        assert_eq!(all[0].1, "priya@x.com");
+        assert!(read_people("").is_empty());
+    }
+
+    #[test]
+    fn what_the_person_changes_shows_at_once() {
+        let (mut s, net) = account("a@x.com");
+        for id in ["a1", "a2"] {
+            net.0.borrow_mut().receive(id, NEW);
+        }
+        s.step().unwrap();
+        let change = |labels: &[(&'static str, bool)]| Change { threads: vec!["a1".into()], ids: vec![], labels: labels.to_vec() };
+        assert!(s.change(&change(&[("UNREAD", false), ("STARRED", true)])));
+        let m = s.mails.iter().find(|m| m.id == "a1").unwrap();
+        assert!(!m.unread && m.starred);
+        // Gmail tells the same a little later: nothing new.
+        net.0.borrow_mut().label("a1", "UNREAD", false);
+        net.0.borrow_mut().label("a1", "STARRED", true);
+        assert!(!s.step().unwrap().changed);
+        assert!(s.change(&change(&[("INBOX", false)])));
+        assert_eq!(ids(&s.mails), ["a2"]);
+        assert!(!s.change(&change(&[("INBOX", false)])));
     }
 
     #[test]

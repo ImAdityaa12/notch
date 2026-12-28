@@ -15,6 +15,7 @@ import { StatsPanel } from "../modules/Stats";
 import { SettingsPanel } from "../modules/Settings";
 import { ShelfPanel } from "../modules/Shelf";
 import { SystemPanel } from "../modules/System";
+import { TodayPanel } from "../modules/Today";
 import { commands } from "../lib/bridge";
 import { availableTabs, THEMES, useIsland, type Tab } from "../store/island";
 import { slide } from "./motion";
@@ -23,6 +24,7 @@ import { IconButton, icon } from "./ui";
 
 const PANELS: Record<Tab, ComponentType> = {
   home: HomePanel,
+  today: TodayPanel,
   notifications: NotificationsPanel,
   stats: StatsPanel,
   mail: InboxPanel,

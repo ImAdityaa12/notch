@@ -37,19 +37,21 @@ impl Local {
     pub fn new(app: &AppHandle) -> Self {
         let settings = crate::settings::get(app).dictation;
         let folder = app.path().app_local_data_dir().unwrap_or_default().join("dictation");
-        // A file name only, never a path to somewhere else.
-        let model = Path::new(&settings.model).file_name().unwrap_or_default().to_owned();
-        let language = language(&settings.model, &settings.language).to_string();
+        Self::at(&folder, &settings.model, &settings.language)
+    }
+
+    pub fn at(folder: &Path, model: &str, picked: &str) -> Self {
         Self {
             how: Launch {
                 program: folder.join("engine").join("whisper-server.exe"),
-                model: folder.join("models").join(model),
+                // A file name only, never a path to somewhere else.
+                model: folder.join("models").join(Path::new(model).file_name().unwrap_or_default()),
                 args: |secret| vec!["--request-path".into(), format!("/{secret}")],
                 key: None,
                 // It opens its port once the model is loaded.
                 ready: None,
             },
-            language,
+            language: language(model, picked).to_string(),
         }
     }
 

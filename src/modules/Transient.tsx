@@ -7,23 +7,32 @@ import {
   BatteryWarning,
   Bell,
   BrushCleaning,
+  CalendarCheck,
+  CalendarClock,
   Camera,
+  CircleAlert,
   Download,
+  FileText,
   HardDrive,
   Headphones,
   Mail as MailIcon,
   Mic,
   MicOff,
   TimerOff,
+  X,
 } from "lucide-react";
+import { motion } from "motion/react";
 import { useEffect, type MouseEvent, type ReactNode } from "react";
-import { Button, icon } from "../island/ui";
+import { ring } from "../island/motion";
+import { Button, IconButton, icon } from "../island/ui";
 import { commands, loadAppIcons } from "../lib/bridge";
 import { bytes, clock, cn, duration } from "../lib/format";
 import { useFittedIcon } from "../lib/iconFit";
 import { noticeApps, useIsland } from "../store/island";
+import { useNow } from "../lib/hooks";
 import { timerLabel } from "../lib/timerCommand";
 import { AppIcon } from "./Apps";
+import { startsIn } from "./day";
 import { AccountDot, byAccount } from "./mail/account";
 import { BrightnessIcon, privacyLabel, VolumeIcon } from "./System";
 
@@ -148,7 +157,9 @@ export function AlertView() {
   const timer = useIsland((s) => s.timer);
   const devices = useIsland((s) => s.devices);
   const accounts = useIsland((s) => s.settings.mail.accounts);
+  const told = useIsland((s) => s.settings.meeting.told);
   const shelfOn = useIsland((s) => s.settings.modules.shelf);
+  const now = useNow(1000, alert?.kind === "event");
   const { dismissAlert, timerStart, set } = useIsland.getState();
   if (!alert) return null;
 
@@ -213,7 +224,7 @@ export function AlertView() {
             <span className="min-w-0 flex-1 truncate">{first.subject || "No subject"}</span>
           </span>
         );
-        onClick = () => commands.mailOpen(first);
+        onClick = () => commands.desk({ at: "mail", account: first.account, thread: first.thread, subject: first.subject });
       } else {
         title = `${alert.mails.length} new mails`;
         detail = label;
@@ -221,6 +232,101 @@ export function AlertView() {
       }
       break;
     }
+
+    case "mail-failed":
+      tile = <CircleAlert {...icon} className="text-danger" />;
+      title = "Mail not sent";
+      detail = [alert.to, alert.reason === "offline" ? "no connection" : alert.reason === "unsure" ? "it may have gone out" : null]
+        .filter(Boolean)
+        .join(" · ");
+      actions = (
+        <Button variant="primary" onClick={act(() => commands.desk({ at: "inbox" }))}>
+          Look
+        </Button>
+      );
+      break;
+
+    case "day":
+      tile = <CalendarCheck {...icon} className="text-fg-2" />;
+      title = alert.today > 0 ? `${alert.today} to do today` : `${alert.all} to do`;
+      detail = alert.today > 0 && alert.all > alert.today ? `And ${alert.all - alert.today} more, from your mails and calls` : "From your mails and calls";
+      onClick = () => set({ open: true, panel: "tabs", tab: "today", tabAsked: true });
+      break;
+
+    case "event": {
+      // Plain text from strangers: rendered as text nodes only.
+      const e = alert.event;
+      const when = startsIn(e, now);
+      tile = (
+        <motion.span {...ring}>
+          <CalendarClock {...icon} className="text-fg" />
+        </motion.span>
+      );
+      title = e.title;
+      detail = [when === "Now" ? "Starts now" : `Starts ${when}`, e.call ?? e.place, alert.more > 0 && `and ${alert.more} more`].filter(Boolean).join(" · ");
+      onClick = () => set({ open: true, panel: "tabs", tab: "today", tabAsked: true });
+      actions = (
+        <>
+          {e.call && (
+            <Button variant="primary" onClick={act(() => commands.calendarJoin(e.id))}>
+              Join
+            </Button>
+          )}
+          {/* Closed once it has begun, it is not wanted. */}
+          <IconButton label="Close" onClick={act(() => alert.now && commands.calendarClose(e.id))}>
+            <X {...icon} />
+          </IconButton>
+        </>
+      );
+      break;
+    }
+
+    case "call-quiet":
+      tile = <MicOff {...icon} className="text-fg-2" />;
+      title = "Is the call over?";
+      detail = "Nobody is speaking";
+      actions = (
+        <>
+          <Button onClick={act(commands.meetingGoOn)}>Go on</Button>
+          <Button variant="primary" onClick={act(commands.meetingStop)}>
+            Stop
+          </Button>
+        </>
+      );
+      break;
+
+    case "call": {
+      const meetings = { open: true, panel: "tabs", tab: "dictation", tabAsked: true, dictationView: "meetings" } as const;
+      tile = <Mic {...icon} className="text-fg-2" />;
+      title = `Call in ${alert.name}`;
+      detail = "Record and make notes";
+      onClick = () => set(meetings);
+      actions = (
+        <>
+          <Button variant="primary" onClick={act(() => (told ? commands.meetingStart(null) : set({ ...meetings, meetingAsk: true })))}>
+            Record
+          </Button>
+          <IconButton label="Not now" onClick={act(() => commands.meetingIgnore(alert.name))}>
+            <X {...icon} />
+          </IconButton>
+        </>
+      );
+      break;
+    }
+
+    case "call-begun":
+      tile = <Mic {...icon} className="text-danger" />;
+      title = "Recording this call";
+      detail = `${alert.name} · stops when it ends`;
+      actions = <Button onClick={act(commands.meetingStop)}>Stop</Button>;
+      break;
+
+    case "notes":
+      tile = <FileText {...icon} className="text-fg-2" />;
+      title = alert.title;
+      detail = alert.yours > 0 ? `Notes are ready · ${alert.yours} for you to do` : "Notes are ready";
+      onClick = () => commands.desk({ at: "meetings", id: alert.call });
+      break;
 
     case "download-done":
       tile = <Download {...icon} className="text-fg-2" />;
@@ -244,19 +350,19 @@ export function AlertView() {
       ) : (
         <Mic {...icon} className="text-fg-2" />
       );
-      title = end === "folder" ? "Not recorded" : end === "disk" ? "Recording stopped" : "Recording saved";
+      title = end === "folder" ? "Not recorded" : end === "disk" ? "Recording stopped" : "Call saved";
       const quiet = !alert.you && !alert.others ? "either side" : !alert.you ? "you" : !alert.others ? (alert.app ?? "the others") : null;
       detail =
         end === "folder"
           ? "The file could not be made"
           : end === "disk"
             ? `Could not write more. The first ${clock(alert.lengthMs)} are kept`
-            : [clock(alert.lengthMs), end === "limit" && "it ends after 4 hours", quiet && `nothing heard from ${quiet}`]
+            : [clock(alert.lengthMs), end === "limit" && "it ends after 4 hours", end === "quiet" && "nobody spoke any more", quiet ? `nothing heard from ${quiet}` : alert.transcript && "writing the last lines"]
                 .filter(Boolean)
                 .join(" · ");
       if (path) {
         actions = (
-          <Button variant="primary" onClick={act(() => commands.openPath(path))}>
+          <Button variant="primary" onClick={act(() => commands.desk({ at: "meetings", id: path.split(/[\\/]/).pop() }))}>
             Show
           </Button>
         );

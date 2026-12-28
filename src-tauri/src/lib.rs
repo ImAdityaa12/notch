@@ -1,5 +1,6 @@
 mod apps;
 mod bus;
+mod day;
 mod dictation;
 mod glass;
 mod hotkey;
@@ -65,9 +66,17 @@ pub fn run() {
             meeting::meeting_start,
             meeting::meeting_pause,
             meeting::meeting_stop,
+            meeting::meeting_go_on,
             meeting::meeting_pick,
             meeting::meeting_copy,
             meeting::meeting_delete,
+            meeting::meeting_mark,
+            meeting::meeting_open,
+            meeting::meeting_transcribe,
+            meeting::meeting_notes,
+            meeting::meeting_read,
+            meeting::watch::meeting_ignore,
+            day::day_mark,
             shelf::shelf_add,
             shelf::shelf_remove,
             shelf::shelf_clear,
@@ -105,6 +114,23 @@ pub fn run() {
             sources::gmail::mail_check,
             sources::gmail::mail_open,
             sources::gmail::mail_help,
+            sources::gmail::calendar::calendar_join,
+            sources::gmail::calendar::calendar_close,
+            sources::gmail::calendar::calendar_check,
+            sources::gmail::desk::mail_list,
+            sources::gmail::desk::mail_thread,
+            sources::gmail::desk::mail_link,
+            sources::gmail::desk::mail_save,
+            sources::gmail::desk::mail_pictures,
+            sources::gmail::desk::mail_change,
+            sources::gmail::desk::desk_open,
+            sources::gmail::desk::desk_place,
+            sources::gmail::outbox::mail_send,
+            sources::gmail::outbox::mail_unsend,
+            sources::gmail::outbox::mail_send_again,
+            sources::gmail::outbox::mail_draft_keep,
+            sources::gmail::outbox::mail_draft_kept,
+            sources::gmail::outbox::mail_pick,
         ])
         .setup(|app| {
             settings::setup(app.handle());
@@ -116,6 +142,8 @@ pub fn run() {
             meeting::setup(app.handle());
             hotkey::setup(app.handle());
             sources::start(app.handle());
+            day::start(app.handle());
+            sources::gmail::calendar::start(app.handle());
             glass::start(app.handle());
             Ok(())
         })
@@ -151,6 +179,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
             "reset-position" => island::reset_position(app),
             "quit" => {
                 meeting::close();
+                sources::gmail::outbox::close();
                 app.exit(0);
             }
             _ => {}

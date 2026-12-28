@@ -7,7 +7,7 @@
 // Changes for the island header: sizes are scaled down, the name shows
 // below the item (above it is the edge of the island), and a dot under the
 // active tab slides between tabs, as under open apps in a macOS dock.
-import { Activity, AudioLines, Bell, Clipboard, House, Layers, Mail, SlidersHorizontal } from "lucide-react";
+import { Activity, AudioLines, Bell, CalendarCheck, Clipboard, House, Layers, Mail, SlidersHorizontal } from "lucide-react";
 import {
   AnimatePresence,
   motion,
@@ -19,11 +19,12 @@ import {
 } from "motion/react";
 import { useRef, useState, type KeyboardEvent, type WheelEvent } from "react";
 import { cn } from "../lib/format";
-import { unreadMail, unseen, useIsland, type Tab } from "../store/island";
+import { soonEvent, unreadMail, unseen, useIsland, type Tab } from "../store/island";
 import { glide } from "./motion";
 
 const LABEL: Record<Tab, string> = {
   home: "Home",
+  today: "Today",
   notifications: "Notifications",
   stats: "Stats",
   mail: "Mail",
@@ -35,6 +36,7 @@ const LABEL: Record<Tab, string> = {
 
 const ICON: Record<Tab, typeof House> = {
   home: House,
+  today: CalendarCheck,
   notifications: Bell,
   stats: Activity,
   mail: Mail,
@@ -63,6 +65,7 @@ export function TabRow({
   const lastWheel = useRef(0);
   const fresh = useIsland(unseen);
   const unread = useIsland(unreadMail);
+  const soon = useIsland((s) => soonEvent(s) !== null);
   const mouseX = useMotionValue(Infinity);
 
   const step = (delta: number) => {
@@ -90,7 +93,11 @@ export function TabRow({
       onWheel={onWheel}
       onMouseMove={(e) => mouseX.set(e.clientX)}
       onMouseLeave={() => mouseX.set(Infinity)}
-      className="flex w-fit shrink-0 items-end gap-1.5 rounded-2xl bg-raised px-2 pb-1.5"
+      className={cn(
+        "flex w-fit shrink-0 items-end rounded-2xl bg-raised px-2 pb-1.5",
+        // Nine of them, and the buttons beside them, just fit.
+        tabs.length > 8 ? "gap-1" : "gap-1.5",
+      )}
       style={{ height: PANEL_HEIGHT }}
     >
       {tabs.map((t) => (
@@ -98,7 +105,7 @@ export function TabRow({
           key={t}
           tab={t}
           selected={t === active}
-          dot={(t === "notifications" && fresh > 0) || (t === "mail" && unread > 0)}
+          dot={(t === "notifications" && fresh > 0) || (t === "mail" && unread > 0) || (t === "today" && soon)}
           mouseX={mouseX}
           onClick={() => onChange(t)}
         />

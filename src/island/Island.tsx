@@ -6,6 +6,7 @@ import { cn } from "../lib/format";
 import { CleaningBubble, CleaningCompact } from "../modules/Cleanup";
 import { DictationCard, DictationPill, WordCard, dictationSize } from "../modules/Dictation";
 import { DownloadBubble, DownloadCompact } from "../modules/Downloads";
+import { EventBubble, EventCompact } from "../modules/EventPill";
 import { MEETING_BAR, MEETING_BUBBLE, MeetingBar, MeetingBubble } from "../modules/Meeting";
 import { MediaBubble, MediaCompact, MediaWash } from "../modules/NowPlaying";
 import { Palette } from "../modules/Palette";
@@ -25,6 +26,7 @@ import {
   pickView,
   recording,
   recordingMeeting,
+  soonEvent,
   useIsland,
   type Persistent,
   type ViewKind,
@@ -52,6 +54,7 @@ const SIZE: Record<
   idle: { w: 120, h: 32, r: 16 },
   meeting: MEETING_BAR,
   media: { w: 160, h: 32, r: 16 },
+  event: { w: 280, h: 36, r: 18 },
   timer: { w: 200, h: 36, r: 18 },
   download: { w: 240, h: 36, r: 18 },
   cleaning: { w: 260, h: 36, r: 18 },
@@ -71,6 +74,9 @@ const MEASURED = new Set<ViewKind>(["expanded", "palette", "dictation-card", "di
 /** Views that stay long enough to carry the bar of a recorded call, with Pause
  *  and Stop, on top. The others are gone in a moment. */
 const CARRIES_BAR = new Set<ViewKind>([...MEASURED, "alert"]);
+
+/** The day the plan was last shown by itself. */
+let planShown = "";
 
 /** Hover must last this long before the island opens, so passing the
  *  cursor across the top of the screen does not open it. */
@@ -216,7 +222,9 @@ export function Island() {
     return () => clearTimeout(id);
   }, [state.open, state.hover, state.dragOver, state.picking]);
 
-  // Pick the tab when opening: home while something plays, else the last tab.
+  // Pick the tab when opening: the plan while a meeting is near and the first
+  // time on a day with something in it, home while something plays, else the
+  // last tab.
   // Closing returns from settings to the tabs.
   useEffect(() => {
     const s = useIsland.getState();
@@ -226,7 +234,12 @@ export function Island() {
     }
     if (s.panel !== "tabs" || s.dragOver || s.tabAsked) return;
     const tabs = availableTabs(s);
-    if (s.media?.playing) s.set({ tab: "home" });
+    const today = new Date().toDateString();
+    const planned = s.calendar.events.length > 0 || s.day.items.some((i) => !i.done);
+    if (tabs.includes("today") && (soonEvent(s) || (planned && planShown !== today && !s.media?.playing))) {
+      planShown = today;
+      s.set({ tab: "today" });
+    } else if (s.media?.playing) s.set({ tab: "home" });
     else if (!tabs.includes(s.tab)) s.set({ tab: tabs[0] });
   }, [state.open]);
 
@@ -429,6 +442,7 @@ function Bubble({ kind }: { kind: Persistent }) {
   if (kind === "download") return <DownloadBubble />;
   if (kind === "cleaning") return <CleaningBubble />;
   if (kind === "meeting") return <MeetingBubble />;
+  if (kind === "event") return <EventBubble />;
   return <TimerRing size={20} stroke={2} />;
 }
 
@@ -478,6 +492,8 @@ function Content({
       return <LaunchOsd />;
     case "media":
       return <MediaCompact />;
+    case "event":
+      return <EventCompact />;
     case "timer":
       return <TimerCompact />;
     case "meeting":

@@ -1,6 +1,7 @@
 // How dictation listens and what it does with your words, opened from
 // settings: the microphone and speech model, the cleanup, the shortcut for
-// edits, how texts sound in each app, snippets, and learning words.
+// edits, how texts sound in each app, snippets, learning words, and the shortcut
+// that marks a moment in a call.
 import { Check, ChevronDown, Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button, Chip, Toggle } from "../island/ui";
@@ -21,6 +22,7 @@ const note = "m-0 -mt-1 mb-1 shrink-0 text-12 text-fg-muted";
 export function DictationPanel() {
   const { cleanup, learn, editHotkey, snippets } = useIsland((s) => s.settings.dictation);
   const status = useIsland((s) => s.editHotkey);
+  const markHotkey = useIsland((s) => s.settings.meeting.markHotkey);
   const writer = useIsland((s) => s.writerInstalled);
   const words = useIsland((s) => s.remembered.length);
   // The files may have been put there since Notch started.
@@ -83,6 +85,15 @@ export function DictationPanel() {
         Correct a word after dictating, and Notch offers to remember it. For 90 seconds it reads the text box you
         dictated into, never a password. Nothing leaves this PC
       </p>
+      <Row label="Mark a moment in a call">
+        <HotkeyField
+          name="mark"
+          title="Mark a moment shortcut"
+          value={markHotkey}
+          onSave={(markHotkey) => commands.setSettings({ meeting: { markHotkey } })}
+        />
+      </Row>
+      <p className={note}>Works only while a call is recorded, and puts a mark in its transcript</p>
       <Row label="Remembered words">
         <Chip
           selected={false}

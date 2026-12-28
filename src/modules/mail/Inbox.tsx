@@ -6,17 +6,18 @@
 // sender and time on one line, the subject under it, both stronger while
 // unread, and a colored dot. Changed for the island: Notch's own
 // tokens and controls, the dot stands for the account and carries its name,
-// a second row filters by account, and there is no folder list or preview.
+// a second row filters by account, and there is no folder list or preview: a
+// mail opens in the large window (src/desk).
 //
 // Senders and subjects come from strangers: rendered as text nodes only.
-import { CircleAlert, Inbox, Mail as MailIcon, Settings2, WifiOff } from "lucide-react";
+import { CircleAlert, Inbox, Mail as MailIcon, Maximize2, PenLine, Settings2, WifiOff } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Button, Chip, IconButton, icon } from "../../island/ui";
 import { commands } from "../../lib/bridge";
 import { ago, cn } from "../../lib/format";
 import { useNow } from "../../lib/hooks";
 import { useIsland, type Mail, type MailAccount } from "../../store/island";
-import { AccountDot } from "./account";
+import { AccountDot, SignInButton } from "./account";
 import { MailAccounts, Steps, type Step } from "./Accounts";
 import { problem, signInError } from "./text";
 
@@ -30,7 +31,9 @@ export function InboxPanel() {
   const mail = useIsland((s) => s.mail);
   const { accounts, clientId } = useIsland((s) => s.settings.mail);
   const now = useNow(30_000);
-  const [unreadOnly, setUnreadOnly] = useState(false);
+  const view = useIsland((s) => s.mailView);
+  const setView = (mailView: typeof view) => useIsland.getState().set({ mailView });
+  const unreadOnly = view === "unread";
   const [picked, setPicked] = useState<string | null>(null);
 
   // Opening the tab looks for new mail at once.
@@ -56,10 +59,10 @@ export function InboxPanel() {
     <div className="flex flex-col gap-2">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-1">
-          <Chip selected={!unreadOnly} onClick={() => setUnreadOnly(false)}>
+          <Chip selected={view === "all"} onClick={() => setView("all")}>
             All
           </Chip>
-          <Chip selected={unreadOnly} onClick={() => setUnreadOnly(true)}>
+          <Chip selected={unreadOnly} onClick={() => setView("unread")}>
             <span className="inline-flex items-center gap-1.5">
               Unread
               {unread > 0 && (
@@ -70,9 +73,21 @@ export function InboxPanel() {
             </span>
           </Chip>
         </div>
-        <IconButton label="Mail accounts" className="size-7" onClick={openAccounts}>
-          <Settings2 {...icon} />
-        </IconButton>
+        <span className="flex">
+          <IconButton label="Write a mail" className="size-7" onClick={() => commands.desk({ at: "write" })}>
+            <PenLine {...icon} />
+          </IconButton>
+          <IconButton label="Mail accounts" className="size-7" onClick={openAccounts}>
+            <Settings2 {...icon} />
+          </IconButton>
+          <IconButton
+            label="Open in a large window"
+            className="size-7"
+            onClick={() => commands.desk({ at: "inbox" })}
+          >
+            <Maximize2 size={14} strokeWidth={1.5} />
+          </IconButton>
+        </span>
       </div>
 
       {accounts.length > 1 && (
@@ -124,8 +139,8 @@ function Row({ mail: m, account, now }: { mail: Mail; account?: MailAccount; now
   return (
     <button
       type="button"
-      title={`${m.address}\nOpen in Gmail`}
-      onClick={() => commands.mailOpen(m)}
+      title={m.address}
+      onClick={() => commands.desk({ at: "mail", account: m.account, thread: m.thread, subject: m.subject })}
       className="group/row flex w-full shrink-0 items-center gap-3 rounded-[14px] px-2 py-2 text-left transition-colors duration-150 ease-out hover:bg-raised-2 focus-visible:ring-2 focus-visible:ring-fg/25 focus-visible:outline-none"
     >
       <span
@@ -168,7 +183,6 @@ function Trouble({ account }: { account: MailAccount }) {
   const status = mail?.status[account.email] ?? "loading";
   const p = problem(status);
   if (!p) return null;
-  const waiting = !!mail?.signIn.waiting;
   return (
     <div className="mb-1 flex shrink-0 items-center gap-3 rounded-[14px] bg-raised px-3 py-2">
       {status === "offline" ? (
@@ -184,9 +198,7 @@ function Trouble({ account }: { account: MailAccount }) {
         <span className="block text-12 text-fg-muted">{p.text}</span>
       </span>
       {p.action === "signin" && (
-        <Button className="shrink-0 px-3" disabled={waiting} onClick={() => commands.mailSignIn(account.email)}>
-          {waiting ? "In your browser" : "Sign in again"}
-        </Button>
+        <SignInButton email={account.email} label="Sign in again" />
       )}
       {p.action === "setup" && (
         <Button className="shrink-0 px-3" onClick={openAccounts}>
@@ -201,7 +213,7 @@ const CONNECT: Step[] = [
   ["publish", "Allow your address", "Under Test users, unless you published the app"],
   [null, "Press Add account", "Sign in on the page that opens in your browser"],
   [null, "Continue past Google's warning", "It has not verified the app, because it is your own"],
-  [null, "Allow Gmail", "Tick its box if there is one"],
+  [null, "Allow Gmail and the calendar", "Tick both boxes. Notch only reads the calendar"],
 ];
 
 /** The Google client is there, but no account yet. */
@@ -214,7 +226,10 @@ function NoAccounts() {
         title="Finish signing in in your browser"
         detail="Notch connects as soon as Google sends you back"
       >
-        <Button onClick={() => commands.mailSignInCancel()}>Cancel</Button>
+        <span className="flex gap-2">
+          <Button onClick={() => commands.mailSignInCancel()}>Cancel</Button>
+          <Button onClick={() => commands.mailSignIn(signIn.email ?? undefined)}>Open again</Button>
+        </span>
       </Empty>
     );
   }

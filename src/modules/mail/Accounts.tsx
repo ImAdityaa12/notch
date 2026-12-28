@@ -2,12 +2,13 @@
 // setup, each account's name, color and alerts, and quiet hours.
 import { ChevronDown, ExternalLink } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
+import { Unfold } from "../../island/parts";
 import { Button, Chip, Toggle, icon } from "../../island/ui";
 import { commands } from "../../lib/bridge";
 import { cn } from "../../lib/format";
 import { useKeyboardField } from "../../lib/hooks";
 import { MAIL_COLORS, useIsland, type MailAccount, type MailAnnounce } from "../../store/island";
-import { AccountDot } from "./account";
+import { AccountDot, SignInButton } from "./account";
 import { problem, signInError } from "./text";
 
 const ANNOUNCE: [MailAnnounce, string][] = [
@@ -16,6 +17,14 @@ const ANNOUNCE: [MailAnnounce, string][] = [
   ["important", "Important"],
   ["none", "None"],
 ];
+/** It is always said when a meeting begins too. */
+const REMIND: [number, string][] = [
+  [0, "Off"],
+  [5, "5 min"],
+  [10, "10 min"],
+  [15, "15 min"],
+  [30, "30 min"],
+];
 /** Matches NAME_MAX in Rust. */
 const NAME_MAX = 20;
 
@@ -23,7 +32,8 @@ const field =
   "h-7 rounded-lg bg-raised-2 px-2.5 text-13 text-fg outline-none placeholder:text-fg-muted focus:bg-raised-3";
 
 export function MailAccounts() {
-  const { accounts, clientId, quiet } = useIsland((s) => s.settings.mail);
+  const { accounts, clientId, quiet, plan, pictures } = useIsland((s) => s.settings.mail);
+  const calendar = useIsland((s) => s.settings.calendar);
   const signIn = useIsland((s) => s.mail?.signIn);
   const builtIn = useIsland((s) => !!s.mail?.builtIn);
   const ready = !!clientId || builtIn;
@@ -74,6 +84,7 @@ export function MailAccounts() {
                   to continue: the app is your own
                 </p>
                 <Button onClick={() => commands.mailSignInCancel()}>Cancel</Button>
+              <Button onClick={() => commands.mailSignIn(signIn?.email ?? undefined)}>Open again</Button>
               </>
             ) : (
               <>
@@ -104,6 +115,43 @@ export function MailAccounts() {
             )}
             <Toggle label="Quiet hours" checked={quiet.on} onChange={(on) => commands.mailQuiet({ on })} />
           </Row>
+          {accounts.length > 0 && (
+            <Row label="Read mails for the plan of the day">
+              <Toggle
+                label="Read mails for the plan of the day, on this PC"
+                checked={plan}
+                onChange={(plan) => commands.setSettings({ mail: { plan } })}
+              />
+            </Row>
+          )}
+          {accounts.length > 0 && (
+            <>
+              <Row label="Meetings from my calendar">
+                <Toggle label="Meetings from my calendar" checked={calendar.on} onChange={(on) => commands.setSettings({ calendar: { on } })} />
+              </Row>
+              <Unfold show={calendar.on}>
+                <Row label="Remind me before one">
+                  <div className="flex">
+                    {REMIND.map(([minutes, label]) => (
+                      <Chip key={minutes} className="px-2" selected={calendar.remind === minutes} onClick={() => commands.setSettings({ calendar: { remind: minutes } })}>
+                        {label}
+                      </Chip>
+                    ))}
+                  </div>
+                </Row>
+                <Row label="Sound with a reminder">
+                  <Toggle label="Sound with a reminder" checked={calendar.sound} onChange={(sound) => commands.setSettings({ calendar: { sound } })} />
+                </Row>
+              </Unfold>
+            </>
+          )}
+          <Row label="Load pictures in mails">
+            <Toggle
+              label="Load pictures in mails. Their sender can see that"
+              checked={pictures}
+              onChange={(pictures) => commands.setSettings({ mail: { pictures } })}
+            />
+          </Row>
           <Row label="Google client ID">
             {!clientId && <span className="text-12 text-fg-muted">Built in</span>}
             <Chip selected={false} onClick={() => setEditing(true)}>
@@ -130,7 +178,6 @@ function Account({
   onRemoved: (how: "ok" | "revoke" | "failed") => void;
 }) {
   const status = useIsland((s) => s.mail?.status[a.email] ?? "loading");
-  const waiting = useIsland((s) => !!s.mail?.signIn.waiting);
   const [confirm, setConfirm] = useState(false);
   const [removing, setRemoving] = useState(false);
   const p = problem(status);
@@ -153,9 +200,7 @@ function Account({
           <ChevronDown {...icon} className={cn("shrink-0 text-fg-muted transition-[rotate]", open && "rotate-180")} />
         </button>
         {p?.action === "signin" && (
-          <Button className="px-3" disabled={waiting} onClick={() => commands.mailSignIn(a.email)}>
-            Sign in again
-          </Button>
+          <SignInButton email={a.email} label="Sign in again" />
         )}
       </div>
 
@@ -250,6 +295,7 @@ export type Step = [HelpPage | null, string, string];
 const STEPS: Step[] = [
   ["project", "Create a project", "Any name, such as Notch"],
   ["api", "Turn on the Gmail API", "Press Enable"],
+  ["calendar-api", "Turn on the Google Calendar API", "For your meetings. Press Enable"],
   ["consent", "Set up the sign-in page", "Get started, then choose External"],
   ["publish", "Allow your Gmail addresses", "Under Test users, press Add users"],
   ["client", "Create a client", "Type: Desktop app. Copy the ID and the secret"],

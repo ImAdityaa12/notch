@@ -30,6 +30,18 @@ pub struct Prompt<'a> {
     pub examples: &'a [(&'a str, &'a str)],
 }
 
+/// A form to fill in about a text: what each field means, texts with their
+/// filled-in forms (JSON), and the form itself as a JSON schema. The model
+/// cannot write anything that does not fit the schema, so whatever a text says,
+/// the answer is only ever these fields.
+pub struct Form<'a> {
+    pub system: &'a str,
+    pub examples: &'a [(&'a str, &'a str)],
+    pub schema: Value,
+    /// The longest answer, in tokens.
+    pub most: usize,
+}
+
 #[derive(Clone)]
 pub struct Writer {
     how: Launch,
@@ -88,6 +100,21 @@ impl Writer {
         self.in_time(edit_messages(request, text), most, 0, limit)
     }
 
+    /// The form, filled in about this text.
+    pub fn fill(&self, form: &Form, text: &str, limit: Duration) -> Result<Value, Fault> {
+        if !self.installed() {
+            return Err(Fault::Missing);
+        }
+        let prompt = Prompt { system: form.system, examples: form.examples };
+        let shape = json!({ "type": "json_schema", "json_schema": { "name": "form", "strict": true, "schema": form.schema } });
+        let body = json!({
+            "messages": messages(&prompt, text), "temperature": 0.0, "seed": 0,
+            "max_tokens": form.most, "response_format": shape,
+        });
+        let text = self.send(&body, limit)?;
+        serde_json::from_str(&text).map_err(|_| Fault::Refused)
+    }
+
     fn in_time(&self, messages: Value, most: usize, before: usize, limit: Duration) -> Result<String, Fault> {
         if !self.installed() {
             return Err(Fault::Missing);
@@ -101,9 +128,13 @@ impl Writer {
     }
 
     fn call(&self, messages: Value, most: usize, before: usize, limit: Duration) -> Result<String, Fault> {
-        let start = Instant::now();
         let temperature = if before == 0 { 0.0 } else { 0.7 };
-        let body = json!({ "messages": messages, "temperature": temperature, "seed": before, "max_tokens": most }).to_string();
+        self.send(&json!({ "messages": messages, "temperature": temperature, "seed": before, "max_tokens": most }), limit)
+    }
+
+    fn send(&self, body: &Value, limit: Duration) -> Result<String, Fault> {
+        let start = Instant::now();
+        let body = body.to_string();
         let answer = SERVER.ask(&self.how, |secret| post("/v1/chat/completions", secret, &body), limit)?;
         #[cfg(debug_assertions)]
         eprintln!("[dictation] text model answered in {:?}", start.elapsed());

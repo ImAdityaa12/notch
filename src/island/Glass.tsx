@@ -95,12 +95,17 @@ type Ctx = {
   tex: Texture | null;
   frame: ScreenFrame | null;
   register: (el: HTMLElement | null) => void;
+  align: () => void;
 };
 const GlassContext = createContext<Ctx>({
   tex: null,
   frame: null,
   register: () => {},
+  align: () => {},
 });
+
+/** For a surface that moves by itself: call it on each frame. */
+export const useAlign = () => useContext(GlassContext).align;
 
 /** Holds the texture and keeps every glass surface lined up with it. Call
  *  the returned `align` whenever a surface moves (each animation frame). */
@@ -153,7 +158,7 @@ export function useGlass(on: boolean) {
     align();
   });
 
-  const ctx: Ctx = { tex: on ? tex : null, frame, register };
+  const ctx: Ctx = { tex: on ? tex : null, frame, register, align };
   return { ctx, align, Provider: GlassContext.Provider };
 }
 

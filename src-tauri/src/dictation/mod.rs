@@ -160,6 +160,122 @@ pub fn dictation_check(app: AppHandle) {
     tell_installed(&app);
 }
 
+/* ---------- For meeting notes ---------- */
+
+/// The same engine and model, for the lines of a call (meeting/scribe.rs).
+/// There is only ever one engine, so they take turns with a dictation.
+pub struct Speech(Local);
+
+impl Speech {
+    pub fn new(app: &AppHandle) -> Self {
+        Self(Local::new(app))
+    }
+
+    #[cfg(test)]
+    pub fn at(folder: &std::path::Path, model: &str) -> Self {
+        Self(Local::at(folder, model, "en"))
+    }
+
+    /// Why it cannot run, if so.
+    pub fn lacks(&self) -> Option<&'static str> {
+        self.0.lacks().map(reason)
+    }
+
+    /// The words in this sound. None when there are none.
+    pub fn words(&self, samples: &[i16]) -> Result<Option<String>, &'static str> {
+        let raw = self.0.transcribe(samples).map_err(reason)?;
+        Ok(provider::words(&raw, mic::loudest(samples)))
+    }
+}
+
+pub use writer::Form;
+
+/// The larger text model, which makes better notes of calls. Used when its file
+/// is there. It is too slow, and too large next to the speech model, for
+/// dictation.
+pub const THOROUGH: &str = "Qwen3.5-4B-Q4_K_M.gguf";
+
+/// Notes are being made, so the text model is taken for some minutes.
+static NOTES: AtomicBool = AtomicBool::new(false);
+
+/// The text model, for finding what to do in mails and calls (day/,
+/// meeting/notes.rs). It runs on this PC and nothing it reads leaves it.
+pub struct Reader {
+    writer: Writer,
+    thorough: bool,
+    /// It has taken the text model for itself.
+    began: std::cell::Cell<bool>,
+}
+
+/// Done with the larger one: its memory is given back at once.
+impl Drop for Reader {
+    fn drop(&mut self) {
+        if self.began.get() {
+            NOTES.store(false, Ordering::Release);
+            writer::stop();
+        }
+    }
+}
+
+impl Reader {
+    pub fn new(app: &AppHandle) -> Self {
+        Self { writer: Writer::new(app), thorough: false, began: Default::default() }
+    }
+
+    /// The larger model if there is one, else the one for dictation.
+    pub fn for_calls(app: &AppHandle) -> Self {
+        let folder = tauri::Manager::path(app).app_local_data_dir().unwrap_or_default().join("dictation");
+        let large = Writer::at(&folder, THOROUGH);
+        if large.installed() {
+            Self { writer: large, thorough: true, began: Default::default() }
+        } else {
+            Self::new(app)
+        }
+    }
+
+    #[cfg(test)]
+    pub fn at(folder: &std::path::Path, model: &str) -> Self {
+        Self { writer: Writer::at(folder, model), thorough: model == THOROUGH, began: Default::default() }
+    }
+
+    pub fn installed(&self) -> bool {
+        self.writer.installed()
+    }
+
+
+    /// The form, filled in about this text. Waits for a dictation to be over,
+    /// and for a game or a video to give the graphics card back.
+    pub fn fill(&self, app: &AppHandle, form: &Form, text: &str) -> Result<serde_json::Value, &'static str> {
+        while is_busy() || crate::island::is_hidden(app) || (!self.thorough && NOTES.load(Ordering::Acquire)) {
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        if self.thorough && !self.began.replace(true) {
+            NOTES.store(true, Ordering::Release);
+            // It needs the graphics memory of the speech model.
+            local::stop();
+        }
+        self.fill_now(form, text)
+    }
+
+    pub fn fill_now(&self, form: &Form, text: &str) -> Result<serde_json::Value, &'static str> {
+        let limit = if self.thorough { 3 * FORM_LIMIT } else { FORM_LIMIT };
+        self.writer.fill(form, text, limit).map_err(reason)
+    }
+}
+
+/// Nobody waits for a form, and on a processor alone one takes a while.
+const FORM_LIMIT: Duration = Duration::from_secs(180);
+
+/// The text with the remembered words put right.
+pub fn put_right(app: &AppHandle, text: &str) -> String {
+    dictionary::read(app, |d| d.fix(text))
+}
+
+/// A dictation is under way. It goes first: someone is waiting for it.
+pub fn is_busy() -> bool {
+    BUSY.load(Ordering::Acquire)
+}
+
 /// Give the graphics memory back at once, for a game or a video.
 pub fn rest() {
     local::stop();

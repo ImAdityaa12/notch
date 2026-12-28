@@ -43,8 +43,9 @@ use windows::Win32::{
 
 use super::provider::Fault;
 
-/// Loading takes 2 to 9 s on the dev laptop; a slow disk takes longer.
-const START: Duration = Duration::from_secs(40);
+/// Loading takes 2 to 9 s on the dev laptop, and up to 40 s for the larger text
+/// model; a slow disk takes longer.
+const START: Duration = Duration::from_secs(90);
 /// `AF_INET`, without a dependency on the whole socket API.
 const IPV4: u32 = 2;
 

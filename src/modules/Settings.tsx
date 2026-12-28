@@ -268,6 +268,7 @@ const DEFAULT_HOTKEY: Record<HotkeyName, string> = {
   palette: "Ctrl+K",
   dictation: "Ctrl+Shift+Space",
   edit: "Alt+Win",
+  mark: "Ctrl+Alt+M",
 };
 
 /** A key's name from KeyboardEvent.code, as Rust reads it back. Null for
@@ -371,7 +372,7 @@ export function HotkeyField({
           e.preventDefault();
           // Hold to talk and to edit can be Ctrl+Win and the like. Without Win, as in
           // Ctrl+Shift, it would be the start of too many other shortcuts.
-          if (slot !== "palette" && held.length > 1 && held.includes("Win")) return save(held.join("+"));
+          if ((slot === "dictation" || slot === "edit") && held.length > 1 && held.includes("Win")) return save(held.join("+"));
           const mods = heldKeys(e);
           setHeld(mods);
           if (!mods.length && held.length) setHint("Also press a letter, Space or F key");

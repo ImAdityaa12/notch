@@ -67,7 +67,8 @@ pub enum Hide {
 
 /// Hide or show the island. It is shown only when neither reason applies, or
 /// above a fullscreen app while a meeting is recorded: calls often fill the
-/// screen, and a recording must be seen and can be stopped at any moment.
+/// screen, and a recording must be seen and can be stopped at any moment. A
+/// reminder of an appointment is shown there too, for a moment.
 pub fn set_hidden(app: &AppHandle, why: Hide, on: bool) {
     let state = app.state::<IslandState>();
     match why {
@@ -80,7 +81,9 @@ pub fn set_hidden(app: &AppHandle, why: Hide, on: bool) {
 /// The same, after a meeting recording began or ended.
 pub fn refresh_hidden(app: &AppHandle) {
     let state = app.state::<IslandState>();
-    let fullscreen = state.fullscreen.load(Ordering::Relaxed) && !crate::meeting::is_on();
+    let fullscreen = state.fullscreen.load(Ordering::Relaxed)
+        && !crate::meeting::is_on()
+        && !crate::sources::gmail::calendar::is_reminding();
     let hidden = state.paused.load(Ordering::Relaxed) || fullscreen;
     if state.hidden.swap(hidden, Ordering::Relaxed) == hidden {
         return;

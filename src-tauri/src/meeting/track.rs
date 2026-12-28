@@ -168,8 +168,12 @@ impl Wav {
 }
 
 /// How long a file from `Wav` is, from its size.
-pub fn length(bytes: u64) -> Duration {
-    Duration::from_millis(bytes.saturating_sub(44) / 2 * 1000 / RATE as u64)
+pub fn length_in_samples(bytes: u64) -> u64 {
+    bytes.saturating_sub(44) / 2
+}
+
+pub fn ms(samples: u64) -> u64 {
+    samples * 1000 / RATE as u64
 }
 
 /* ---------- One side ---------- */
@@ -393,7 +397,6 @@ mod tests {
         let bytes = std::fs::read(path).unwrap();
         let u32_at = |o: usize| u32::from_le_bytes(bytes[o..o + 4].try_into().unwrap()) as usize;
         assert_eq!((u32_at(4), u32_at(40)), (bytes.len() - 8, bytes.len() - 44));
-        assert_eq!(length(bytes.len() as u64).as_millis() as usize, (bytes.len() - 44) / 2 * 1000 / RATE);
         bytes[44..].chunks(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect()
     }
 

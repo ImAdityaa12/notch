@@ -305,9 +305,9 @@ notch/
 | M7 | Storage cleanup | Built (section 13). Catalog of 21 rules, project scan grouped by git repository, growth watch, never list and log in code, undo pill before every clean, flux progress bar, one admin prompt for system files, Docker disk compaction. Dry run tested on the dev PC (Node, Python, Rust, Docker installed, Docker not running). Not yet tested: a PC without Docker, Node and Python, a real system-files clean through the admin prompt, and compaction |
 | M8 | Dictation | D1 to D5 built (section 14k), voice test (D0) ready for the user's recordings. The person puts the engines and models in place with the README's steps. D6: the start of the microphone is fixed and the targets are measured (14i); left is the user's own voice |
 | M9 | Personal touches | Built: tone per app, snippets and edit by voice (section 15a). Checks in 14k |
-| M10 | Meeting notes | N1, the two-track recording, is built and checked with generated sound (section 16e). Not yet tried in a real Zoom, Teams or Meet call. N2 to N4 not started |
+| M10 | Meeting notes | N1, the two-track recording (16e), and N2, the live transcript (16f), are built and checked with generated sound. Not yet tried in a real Zoom, Teams or Meet call. N3 and N4 (16g): notes and calls that are noticed by themselves are built; checked with made-up calls and the real text model, not with a real call. Search in transcripts is missing |
 | M11 | Capture and recap | Planned (section 15). Nothing built yet |
-| M12 | Mail | G1 and G2 built, two real accounts connected (section 17g). Checked so far: unit tests for token and account storage, reading changes, a stale position, no repeated alerts, one account failing and quiet hours; Google's real servers refuse a made-up client as expected; the views with sample data in a browser; and in the running app (release build) the setup form and its keyboard, the client secret going only to Credential Manager, the sign-in page opening and Cancel, an account without a sign-in, editing and removing it, and "timer 25". Not yet: new mail alerts from Gmail and opening a mail in the right account. G3 to G7 not started |
+| M12 | Mail | G1 and G2 built, two real accounts connected (section 17g). Checked so far: unit tests for token and account storage, reading changes, a stale position, no repeated alerts, one account failing and quiet hours; Google's real servers refuse a made-up client as expected; the views with sample data in a browser; and in the running app (release build) the setup form and its keyboard, the client secret going only to Credential Manager, the sign-in page opening and Cancel, an account without a sign-in, editing and removing it, and "timer 25". Not yet: new mail alerts from Gmail and opening a mail in the right account. G3 to G7 (17h) are built in the large window: reading, sending, and the plan of the day (section 18). Checked with a pretend Gmail and sample data; no real mail was read or sent |
 
 Not built: the optional calendar module (section 7, phase 3).
 
@@ -648,7 +648,7 @@ No new Rust dependencies were needed; everything comes from the `windows` crate 
 | Keys while held | `dictation/hold.rs` | A keyboard hook, **only while the shortcut is held**. The plan was to have none, but without it Space types into the app when Ctrl is let go first, and Esc opens Task Manager, because Windows owns Ctrl+Shift+Esc. The hook swallows the shortcut's own key and Esc and looks at nothing else. |
 | Microphone | `dictation/mic.rs` | WASAPI capture. Windows converts to 16 kHz mono. Kept in memory. Opened twice: without the driver's filters for the first moment, then the normal way (14i) |
 | Online speech | `dictation/provider.rs` | The `Provider` interface and the tidying of answers are there. An online one would use `Windows.Web.Http`, which has multipart upload and follows the system proxy |
-| Offline engines | `dictation/server.rs`, with `local.rs` for speech and `writer.rs` for text | Starts and stops whisper.cpp's own server. It speaks HTTP and not over a private pipe as planned, because that works with the official program unchanged. It listens on 127.0.0.1 only, on a port Windows picks, behind a random address; before any sound is sent, Windows is asked whether the port still belongs to that process. It writes nothing to disk. A job object ends it with Notch, however Notch ends. Closed after 3 idle minutes, when the island hides for a fullscreen app, and when dictation is turned off. llama.cpp's server is run the same way, with a new key at every start instead of the random address, and stays 10 minutes because it takes longer to load. Downloading them is a future plan (14c). |
+| Offline engines | `dictation/server.rs`, with `local.rs` for speech and `writer.rs` for text | Starts and stops whisper.cpp's own server. It speaks HTTP and not over a private pipe as planned, because that works with the official program unchanged. It listens on 127.0.0.1 only, on a port Windows picks, behind a random address; before any sound is sent, Windows is asked whether the port still belongs to that process. It writes nothing to disk. A job object ends it with Notch, however Notch ends. Closed after 3 idle minutes, when the island hides for a fullscreen app, and when dictation is turned off. Meeting notes use the same one (16f). llama.cpp's server is run the same way, with a new key at every start instead of the random address, and stays 10 minutes because it takes longer to load. Downloading them is a future plan (14c). |
 | Cleanup | `dictation/clean.rs` | Rules, prompts and checks (section 14g) |
 | Tone, snippets, edits | `dictation/tone.rs`, `snippets.rs`, `edit.rs` | Section 15 |
 | Dictionary | `dictation/dictionary.rs`, `dictation/learn.rs` | Storage and replacements; noticing corrections in other apps |
@@ -833,13 +833,13 @@ Everything learned is listed in one place, under "Words" in the Dictation tab, w
 
 ## 16. Meeting notes
 
-**Status: N1 (two-track recording) is built (16e), the rest is planned.** Reuses the microphone, engines and dictionary from section 14.
+**Status: N1 (two-track recording, 16e), N2 (live transcript, 16f), N3 and N4 (notes, and calls noticed by themselves, 16g) are built, except for search.** Reuses the microphone, engines and dictionary from section 14.
 
 ### 16a. The flow
 
-1. **Offer.** When a known call app (Zoom, Teams, Discord, or a browser with a Meet window in front) has used the microphone for 10 seconds, the island asks "Take notes?". It never records without a click, and "Never for this app" is one of the choices. A start button in the Dictation tab covers everything else.
-2. **Record.** A timer and the red live dot stay visible the whole time. Pause and Stop are one click away. A shortcut that marks an important moment comes with the transcript (N2), where the mark has a place to go.
-3. **Transcribe while it runs,** in pieces of about a minute cut at pauses, so an hour-long call does not end in a long wait or one huge upload.
+1. **Offer.** When a known call app (Zoom, Teams, Discord, or a browser with a Meet window in front) has used the microphone for 10 seconds, the island asks "Take notes?". "Never for this app" is one of the choices. A start button in the Dictation tab covers everything else. **Changed by the user in December 2026:** it was "never records without a click". Now each person chooses once what happens when a call begins: ask (the default), record it, or nothing. "Record it" can only be chosen after reading that everyone has to agree (16g).
+2. **Record.** A timer and the red live dot stay visible the whole time. Pause and Stop are one click away. A shortcut (Ctrl+Alt+M) and a button mark an important moment in the transcript.
+3. **Transcribe while it runs,** in pieces of about a minute cut at pauses, so the text is there when the call ends and a crash loses little. On a PC that is too slow for this, after the call (16f).
 4. **Summarize** at the end: a short summary, decisions, action items and open questions. Action items use the same cards as mail (section 17d). Each links to the place in the transcript it came from, so it can be checked.
 
 ### 16b. How it is built
@@ -849,18 +849,18 @@ Everything learned is listed in one place, under "Words" in the Dictation tab, w
 | **You** | The microphone the call app itself uses, as Windows lists it, so the recording has the voice the others hear. Without a known call: the one picked for dictation, else the Windows default. Opened the normal way only, never "raw" as at the start of a dictation (14i): see Echo |
 | **Others** | The call app's own sound through Windows process loopback, so music and other apps stay out. Where that is unavailable (before Windows 10 version 2004), or no call is found, all PC sound. |
 | **Labels** | "You" and "Others" from the two tracks. Telling the others apart by name is not in the first version. |
-| **Echo** | Without headphones the microphone hears the others too. On the laptop's own microphone Windows runs an echo filter in the normal mode, and none in raw mode, so the normal mode is used from the start; it gives 500 ms of silence first (14i). Where that is not enough: drop microphone lines that repeat what "Others" just said (N2), and suggest headphones. |
-| **Notes** | One folder per meeting in `%LOCALAPPDATA%\dev.imadityaa12.notch\meetings`. Now with the two sound files; later the transcript and summary as Markdown |
+| **Echo** | Without headphones the microphone hears the others too. On the laptop's own microphone Windows runs an echo filter in the normal mode, and none in raw mode, so the normal mode is used from the start; it gives 500 ms of silence first (14i). Where that is not enough: microphone lines that repeat what "Others" just said are dropped (16f), and headphones are suggested. |
+| **Notes** | One folder per meeting in `%LOCALAPPDATA%\dev.imadityaa12.notch\meetings`. The transcript as Markdown, `meeting.json` with how far it is, and the two sound files until they are transcribed; later the summary, also as Markdown |
 | **Window** | A normal window, shared with the large mail view (17c, step G6): meeting list, search, transcript, summary, export. The island is too small for this. |
 | **Ask your meetings** | After the first version: questions answered from the saved transcripts, with links to the source lines |
 
-**Free?** Yes on this PC: the same Whisper model transcribes, limited only by speed. D0 results decide whether the dev laptop keeps up with two tracks during a call. Summaries need a larger model than cleanup does; try Qwen3 4B once the call is over and Whisper is unloaded. Google's free tier is not offered for meetings, because it uses the content. Paid, an hour costs about $0.25 with Groq.
+**Free?** Yes on this PC: the same Whisper model transcribes, limited only by speed. The dev laptop needs about 4 seconds for a minute of a call with both tracks (16f). Summaries need a larger model than cleanup does; try Qwen3 4B once the call is over and Whisper is unloaded. Google's free tier is not offered for meetings, because it uses the content. Paid, an hour costs about $0.25 with Groq.
 
 ### 16c. Rules
 
 - **Consent.** Many places require everyone on a call to agree to being recorded. Before the first recording Notch says so, and it offers a message to paste into the chat. **Built with N1.**
 - A recording belongs to one call. When its app closes, "Others" stays silent until the same app is back or the person picks another. A recording someone forgot must not go on with the next call, where other people have not agreed.
-- Until there is a transcript (N2), audio stays until the person deletes it. After that, audio is deleted once its piece is transcribed. A piece that fails stays in the app's data folder for a retry, and the meeting shows this.
+- Audio is deleted once its piece is transcribed, unless "Keep the sound" is on. A piece that fails keeps its sound for a retry, and the meeting shows this. So does a recording without an engine, and one in which no words were found. Recordings made before N2 are never deleted by Notch, also not after they are transcribed.
 - If Notch or the PC stops mid-call, what was transcribed so far is kept.
 - Transcripts stay until deleted, with an optional "delete after 30 days".
 - The summary may only state what the transcript says. When no owner or date was named, it leaves that blank.
@@ -870,9 +870,9 @@ Everything learned is listed in one place, under "Words" in the Dictation tab, w
 | # | Step | Done when |
 |---|---|---|
 | N1 | Two-track recording | A test call in Zoom, Teams and Meet gives separate, clean "You" and "Others" audio. **Built, checked with generated sound (16e). The real calls are for the user** |
-| N2 | Live transcript | An hour-long call is transcribed while it runs without slowing the call; a crash loses at most a minute or two |
-| N3 | Summary and window | Summary, decisions and action items link to the transcript; search works |
-| N4 | Offer | The offer appears for real calls and not for voice notes or games. Use the audio sessions (`meeting/calls.rs`), not the registry: see 16e. Consent is done (N1) |
+| N2 | Live transcript | An hour-long call is transcribed while it runs without slowing the call; a crash loses at most a minute or two. **Built, checked with generated sound (16f). An hour at a stretch in the running app and real calls are still to be tried** |
+| N3 | Summary and window | Summary, decisions and action items link to the transcript; search works. **Built without search (16g)** |
+| N4 | Offer | The offer appears for real calls and not for voice notes or games. Use the audio sessions (`meeting/calls.rs`), not the registry: see 16e. Consent is done (N1). **Built (16g). Real calls are for the user** |
 
 ### 16e. What is built and checked (N1)
 
@@ -926,11 +926,101 @@ Known limits:
 - Locking the PC does not stop a recording.
 - "Meetings" is in the Dictation tab, so it shows only while dictation is on.
 
+### 16f. What is built and checked (N2)
+
+| Part | Where | Approach |
+|---|---|---|
+| Finding speech | `meeting/speech.rs` | From how loud 20 ms of sound are against the quiet in the same minute, and whether they have the pitch of a voice. Lines of up to 15 seconds, cut at pauses; a line also ends where the other side answers. Only these go to the engine |
+| The work | `meeting/scribe.rs` | Once a minute it reads the two growing files, sends the lines to the engine one by one, writes the text and deletes the sound. It works from what is on the disk, so it goes on after a crash in the same way |
+| Transcript | `meeting/transcript.rs` | `transcript.md`: `**0:12:03 You:** text`, in the order of the call. Written whole or not at all. Someone may edit it: it is read again before each addition |
+| Echo | `meeting/transcript.rs` | A microphone line goes, or the part of it, whose words "Others" said at the same time. Three words of one's own in a row are kept, and so is a short answer |
+| Island | `modules/Meeting.tsx` | "Written down up to 12:40", Mark, Open, why it waits, "Keep the sound", and "Write it down" or "Write down the rest" for a saved call |
+
+**Where the plan was wrong**
+- **Times come from finding the speech, not from the model.** The Hinglish model gives no usable ones (14c).
+- **Audio cannot be deleted "per piece" as files.** Each side is one file that grows for the whole call, which keeps the two on one clock (16e). So the transcribed part of it is given back to the disk and reads as silence (a sparse file). At the end the files go. Where the disk cannot do this, they go at the end only.
+- **Transcribing after the call saves nothing.** It costs about the same energy, and brings the wait back. It is only for PCs that are too slow.
+- **"Marks an important moment" was planned as a shortcut only.** Ctrl+Shift+M, the obvious one, mutes in Teams and Discord. It is Ctrl+Alt+M, can be changed, and is taken from other apps only during a call.
+
+**Decisions**
+- **One engine,** the one of dictation, with its model and words. A dictation goes first: the transcript waits, and the dictation waits at most for the line that is being worked on (up to 0.65 s here). The engine stays loaded for the whole recording.
+- **Fullscreen:** the engine is closed when the island hides for a game or a video. During a recording the island does not hide, so a call in fullscreen is transcribed as usual. After Stop, what is left waits until the game or video is over.
+- **Too slow:** when the work takes more than half the time of the sound twice in a row, it stops until the call is over, and says so.
+- **A failure** is tried again after 30 seconds, then after twice as long each time, up to 8 minutes. A line that fails three times is left out with a note in its place. Its sound stays, and "Write down the rest" fills it in. If the next line fails too, it is the engine, and nothing more is left out.
+- **No engine at the start:** only the sound is recorded, and kept. It can be transcribed later, and is kept then too.
+- **After a restart** of Notch, unfinished transcripts go on after a minute, or when dictation is turned on.
+
+**Measured on the dev PC** (RTX 3050 laptop, plugged in, Hinglish model)
+
+| Point | Result |
+|---|---|
+| **Graphics card** | A line of 5 s takes 0.32 s, of 15 s 0.56 s. A minute of a call with both sides: about 4 s |
+| **Processor only** | Whisper base: 0.8 to 0.95 s for a line, which keeps up. The Hinglish model: 16 s and more, which does not. So then it is done after the call |
+| **Power** | Graphics card at rest 3.4 W, also with the model loaded (877 MB of its memory). With a call to transcribe 4.6 W, 5% busy, and 6% of one processor core. Starting the engine anew each minute: 5.3 W. An hour costs 1.2 Wh, against 1 Wh all at once after the call |
+| **Silence and noise** | The Hinglish model writes nothing for hum, clicks, breath and tones. The plain turbo model writes "you" or "Thank you.", so such sounds must not reach it. The model's own scores do not tell them apart |
+| **Finding speech** | In an hour of generated voices 99.9% of the speech is found |
+| **Words** | 93 to 95% right, about what the voices are worth; 0 to 2 words added in an hour. Start times off by 0.2 s (median), 3.4 s at worst |
+| **Echo** | With the other side mixed into the microphone at a tenth of its level: 4 words too many and 3 missing in 10 minutes |
+
+**Checked in the running app** (debug build with settings of its own, generated voices through virtual sound devices)
+
+| Point | Result |
+|---|---|
+| **While it runs** | 11 minutes at a stretch, then stopped by hand: never more than 66 s behind, no trouble. Notch took 4% and the engine 8% of one processor core. A 10 ms beat, such as a call's sound needs, came 0.6 ms late (median), 15 ms at worst |
+| **After Stop** | Finished about 4 s later, and the sound files are gone |
+| **An hour** | Only outside the app: the same code took 236 s for an hour of generated sound with both sides, 6.6% of the time. **An hour-long recording in the running app was not done** |
+| **Mark and pause** | Marks by button and by the shortcut's message land at the right time; nothing from the pause is there |
+| **Notch killed in a call** | The lines so far are on the disk, the engine goes with Notch, the sound of the rest is still there. After a restart the transcript is finished, with nothing twice and nothing missing |
+| **The engine cannot start** | The recording goes on and says so. Once it can, the transcript catches up. When it cannot at the end, the sound stays and "Write down the rest" finishes it |
+| **No engine** | The sound is recorded and kept. Transcribed later, it is still kept |
+| **A recording from before** | Untouched after a start. Its sound stays when it is transcribed |
+| **Deleted while it is transcribed** | It is gone and does not come back |
+
+**Not tested:** an hour at a stretch in the running app; real calls, real voices and accents, and two people talking at once on one side; real echo from loudspeakers; the shortcut pressed on a keyboard; a dictation during a call; a fullscreen call or a game after Stop; battery power; a full disk; a disk without sparse files; the "after the call" rule in the running app on a slow PC.
+
+Known limits:
+- The transcript is about a minute behind, up to two.
+- Everyone on the other side is "Others".
+- When both say the same words at the same time, the microphone's line is taken for an echo.
+- Deleted sound is given back to the disk, not overwritten.
+- "Delete after 30 days" is not built. It belongs to the meeting list (N3).
+
+### 16g. What is built and checked (N3 and N4)
+
+| Part | Where | Approach |
+|---|---|---|
+| Noticing a call | `meeting/watch.rs` | Looks every 4 seconds, and every 2 while recording. A meeting app counts after 4 seconds with the microphone open, a browser or a chat app after 10. Then it asks, or records, as the person chose |
+| The end | `meeting/watch.rs` | Nothing from the app for 8 seconds, neither microphone nor sound. For a browser that goes on playing something else: 30 seconds without the microphone. When nobody speaks for 2 minutes, the island asks, and it ends 30 seconds later. Then the notes begin |
+| Notes | `meeting/notes.rs` | The text model on this PC reads the finished transcript, about fifteen minutes at a time, and fills in one form: title, summary, the person's tasks, the others' tasks, what was agreed, what is still open. Each point keeps its second. Saved as `summary.md` beside the transcript. Qwen3.5 4B if it is on the PC, else the 2B of dictation |
+| Island | `modules/Meeting.tsx`, `Transient.tsx` | The question "Call in Zoom", "Recording this call" with Stop, "Notes are ready", and "When a call begins" under Meetings |
+| Window | `src/desk/Meetings.tsx` | All calls, and for each one its notes and its transcript. A time beside a point shows the line it came from |
+
+**Rules**
+- Recording by itself needs the notice about consent to be read first. Until then the choice stays "Ask me".
+- The red dot, the time, Pause and Stop are in view as for any recording.
+- A call the person stopped or did not want is left alone until it is over. "Never" leaves an app out for good.
+- A recording ends with its call, so it cannot run into the next one. One that was begun by hand takes the recorded app as its call as soon as that app has the microphone open.
+- A call that seemed to be over and goes on is recorded again, as another recording.
+
+**Checked:** the rules for begin and end with made-up sessions; the notes with made-up calls and the real model (3 to 11 seconds a call); the views in a browser.
+
+**Changed after the first real call** (12 minutes, Hinglish, December 2026):
+- The notes were copied lines of the transcript. The model was asked for the time of each point first, so it went down the call line by line; and the form lost the order of its fields on the way (`serde_json` sorts them unless told not to). Now it reads the whole call, writes the points, and gives the time last. A point that is a line of the transcript is thrown away.
+- The 2B model did not understand the call, which is full of words the speech model got wrong. The 4B one did. It takes about 85 seconds for this call on the dev laptop, with the speech model closed meanwhile.
+- The person had to stop the recording. The end is noticed sooner now, also for recordings begun by hand, and by silence.
+
+**Not tested:** the new rules for the end in a real call, voice messages and games in daily use, and an hour-long real transcript.
+
+Known limits:
+- The model still gets things wrong: in the real call it put one agreement the wrong way round in the summary, and listed similar tasks twice. So every point leads to its line in the transcript.
+- It works only while dictation is on, because it uses the same engine.
+- Search over all calls, export and "delete after 30 days" are not built.
+
 ---
 
 ## 17. Mail (Gmail)
 
-**Status: steps G1 and G2 are built but not yet tried with a real account; the rest is planned.** All of the person's Gmail accounts in one Mail tab: alerts for new mail, an inbox, reading, replying, sending, and a list of what needs an answer. Several accounts are supported from the first version, because sign-ins, mail and alerts are all stored per account. Only the parts marked "AI" below need section 14; the rest can be built at any time.
+**Status: G1 and G2 are built and two real accounts are connected. G3 to G7 are built in the large window (17h) but no real mail has been read or sent with them yet.** All of the person's Gmail accounts in one Mail tab: alerts for new mail, an inbox, reading, replying, sending, and a list of what needs an answer. Several accounts are supported from the first version, because sign-ins, mail and alerts are all stored per account. Only the parts marked "AI" below need section 14; the rest can be built at any time.
 
 ### 17a. No browser needed
 
@@ -946,7 +1036,7 @@ Notch talks to Gmail itself. The browser opens once per account, to sign in, and
 | **New mail** | Ask Gmail for changes (`history.list`) every 30 seconds for each account, spread out so they do not all run at once, and less often while the person is away. Google recommends polling for desktop apps. Each account keeps its own saved position. When that is too old (404), load the inbox again without announcing old mail. |
 | **Cost** | 6,000 units a minute allowed per account. A check costs 2, a mail in the list 20, an opened mail 60. The latest 50 mails of an account cost 1,000 once, then only new ones. |
 | **Tokens** | One entry per account in Windows Credential Manager, and one for the client secret when the user enters a client in Notch. A client from `.env` is only in development builds (section 17f). Removing an account revokes and deletes its own token and forgets its mail; the others carry on. |
-| **Failures** | Kept per account. If one sign-in ends, only that account shows "Sign in again". |
+| **Failures** | Kept per account. If one sign-in ends, only that account shows "Sign in again". While its page waits in the browser, that button is "Open again" and opens the same page once more; the other accounts keep theirs. |
 | **Code** | `sources/gmail/` (sign-in, sync, send) and `modules/mail/` (Inbox, Reader, Draft, Actions) |
 
 ### 17c. The Mail tab
@@ -987,9 +1077,9 @@ One list for everything waiting on the person, wherever it came from:
 ### 17e. Rules that keep it safe
 
 **Reading**
-- A mail is untrusted content, and the island's page can call Notch's Rust commands. Mail HTML is never put into that page. The first version shows plain text, converted in Rust.
+- A mail is untrusted content, and the island's page can call Notch's Rust commands. Mail HTML is never put into that page itself, only into a sealed frame without scripts (17h).
 - The large window later shows formatted mail in a sandboxed frame with scripts off.
-- Remote images are not loaded unless asked for, since they tell the sender when a mail was opened.
+- Remote images tell the sender when a mail was opened. They can be turned off (17h).
 - Links show their real address and open in the browser. Attachments are saved, never run.
 
 **Sending**
@@ -1030,6 +1120,8 @@ IMAP with an app password avoids the review, but Google advises against app pass
 | G6 | Large window (later) | The full three-column layout with formatted mail in a sandboxed frame |
 | G7 | AI (after M8) | Suggested action items and the tone buttons, on this PC only |
 
+**Changed when G3 to G7 were built:** reading and writing live in the large window and not in the island. The user asked for a window like [Cloaked's inbox](https://21st.dev/ref/live-screen-cloaked/45560f97f4759e73), so G6 came first. See 17h.
+
 **Where G1 and G2 stand**
 
 | Point | State |
@@ -1040,3 +1132,76 @@ IMAP with an app password avoids the review, but Google advises against app pass
 | Sleep, no network, a changed password on one account | Built. No network and an ended sign-in are tested with a pretend Gmail; sleep and a real password change are not |
 
 While nobody has used the PC for 5 minutes, or the island is hidden, checks run every 2 minutes, so the "within a minute" point holds only while the PC is in use. After a restart the inbox loads without announcing mail that came while Notch was closed.
+
+### 17h. What is built and checked (G3 to G7)
+
+| Part | Where | Approach |
+|---|---|---|
+| Window | `gmail/desk.rs`, `src/desk/` | A normal window, opened from the Mail tab, an alert or a mail. Navigation on the left, one large card, the reply at the end of the conversation, a new mail in a panel at the bottom right. After Cloaked, drawn with Notch's tokens |
+| Lists | `gmail/desk.rs` | Inbox, Starred, Sent, Trash and Gmail's own search, for one account or all of them. One row per conversation. The inbox is the live one of G2; the rest is loaded when it is opened |
+| Reading | `gmail/body.rs`, `src/desk/MailFrame.tsx`, `mailHtml.ts` | A mail is shown as its sender made it, with its pictures, in a sealed frame. A letter without colors of its own looks like the rest of the window. Photos that came with it get a preview. The model and answers use the plain text made in Rust |
+| Writing | `gmail/compose.rs`, `outbox.rs` | New mail, reply, reply all, forward, files up to 25 MB. Sent as multipart, in the same conversation |
+| Changes | `gmail/api.rs` | Read, star, archive and trash, for one or many, each with Undo where it moves something |
+
+**Its look** (changed by the user in December 2026): the window is made of the same glass as the island, lined up with the wallpaper behind it, or of the same black. It draws its own title bar (`Frame.tsx`). Pages move along with the order in the navigation, a mail comes in from the side, rows glide away when they are archived, and the panel for a new mail folds up into its title. All settings are in `island/motion.ts`.
+
+**Where it differs from the plan**
+- **Pictures from the internet are loaded** (changed by the user in December 2026; 17e said only when asked for). The sender can see that. Invisible ones, which are only there for that, are always left out. A button above the mail, or a switch under Mail accounts, turns pictures off; then each mail offers to show its own.
+- **How the frame is sealed:** `sandbox` without scripts, forms, new windows or leading the page elsewhere; a policy inside it that allows only pictures; and before that, scripts, frames, forms and the like are taken out. A click on a link goes through Notch to the browser, and its address shows at the bottom left first.
+- **Drafts are kept in memory while Notch runs,** and not in Gmail Drafts. Closing the window keeps them; quitting Notch does not.
+- **"Friendly", "Short" and "Formal", signatures, and files from the Shelf** are not built. Edit by voice (section 14) works in the window as in any app.
+- **A forwarded mail does not take its files along.** The window says so.
+
+**Rules kept:** 17e as written. One addition: a mail whose connection broke is looked for in Sent before it can be sent again.
+
+**Checked:** a made-up mail that tries scripts, frames, forms, a redirect, a style sheet from the internet and links out of the frame: nothing ran and nothing was asked of the internet; a pretend Gmail for lists, changes, sending, a broken connection and undo; the views and the keyboard in a browser; the window, its commands and a kept draft in the running app without an account.
+
+**Not tested:** reading, changing or sending with a real account.
+
+---
+
+## 18. The plan of the day
+
+**Status: built, not yet used with real mail.** One list of what mails and calls ask of the person, with the day it is due. It replaces the cards of 17d.
+
+| Source | What is listed |
+|---|---|
+| **Mail** | What the text model on this PC finds in the mails of the last 7 days: something to answer, to do, to pay or to go to. At most 40 mails, newest first |
+| **Starred mail** | As it is, without the model |
+| **Calls** | What "You" have to do, from the notes of the last 14 days (16g) |
+
+- **Groups:** Today (with what is late), Coming up, When you have time, Done today.
+- **Actions:** Done, Reply (opens a filled-in draft, never sends), put off to tomorrow or next week, take off the list. The last two can be undone.
+- **Answered elsewhere:** once a mail in the conversation was sent, from Notch or a phone, the point is done.
+- **Once a day,** when the person is at the PC, the island says how much there is to do.
+- **Where:** the Today tab in the island, and the large window. Both draw the same list (`modules/Plan.tsx`).
+
+**Rules**
+- Off until the person switches it on. Only the model on this PC reads mail.
+- A mail is written by a stranger. What comes out of it is one line on the person's own list; it opens, answers and sends nothing.
+- Mails that want a password, a code, a gift card or bank details are left out: a line in the list would only help them.
+- The disk knows only ids and what became of them, in `day.json`. No text of a mail is saved.
+- A date in words ("by Friday") becomes a day in code, not in the model. A date the model made up is dropped.
+
+**Checked:** 14 of 14 made-up mails right with the real model, 0.2 to 1.1 seconds each after a first one of about 5 seconds. **Not tested:** the 50 real mails that 17d asks for. The list can miss something, and the window says so.
+
+---
+
+## 19. Meetings from the calendar
+
+**Status: built, not yet used with a real calendar.** The meetings of today and tomorrow, and a reminder before each one.
+
+| Part | Where | Approach |
+|---|---|---|
+| Reading | `gmail/calendar.rs` | Google Calendar API, read only, with the sign-in of each mail account. The main calendar of each account, asked every minute, and every five while nobody is at the PC. Declined and all-day ones are left out |
+| Permission | `gmail/oauth.rs` | One more box on Google's page. An account from before has to be connected once more; until then the Today tab says so. The API has to be turned on once in the person's Google project |
+| Reminder | `gmail/calendar.rs`, `Transient.tsx` | 10 minutes before (off, 5, 10, 15 or 30) and at the start, with a sound that can be turned off. Shown above a fullscreen app too |
+| Join | `gmail/calendar.rs` | The link of the call: the one Google keeps with the meeting, else one to a known service in its text. Only over https, and only when the person presses Join |
+| In the island | `modules/Plan.tsx`, `EventPill.tsx` | The Today tab, first the meetings and then what there is to do. The next meeting is in the pill shortly before it starts |
+| Notes of a call | `meeting/mod.rs` | A call recorded during a meeting takes its name |
+
+**Rules**
+- Titles and places come from whoever sent the invitation: they are shown as text only.
+- Nothing from the calendar is written to disk, except the name of a meeting that was recorded.
+
+**Checked:** made-up calendars, reminders and links in tests, the views in a browser. **Not tested:** a real calendar.

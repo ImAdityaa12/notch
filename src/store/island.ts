@@ -155,11 +155,89 @@ export type Mail = {
   /** The account's address, as in settings. */
   account: string;
   id: string;
+  /** The conversation it is in. */
+  thread: string;
   from: string;
   address: string;
+  /** The first people it went to, for the Sent folder. */
+  to: string;
   subject: string;
+  /** The first words of the text. */
+  snippet: string;
   atMs: number;
   unread: boolean;
+  starred: boolean;
+  /** Very likely has files with it. */
+  files: boolean;
+};
+
+/** A mail on its way out (PLAN.md section 17e). */
+export type Outgoing = {
+  id: number;
+  account: string;
+  to: string[];
+  subject: string;
+  /** "waiting": can still be taken back, until `endsMs`. */
+  state: "waiting" | "sending" | "sent" | "failed";
+  endsMs: number;
+  reason: string | null;
+};
+
+/** Something to do, from a mail or a call (PLAN.md section 18). */
+export type DayItem = {
+  id: string;
+  source: "mail" | "star" | "call";
+  kind: "reply" | "do" | "pay" | "attend";
+  title: string;
+  /** Until when, in the words it was said. */
+  due: string;
+  /** The day those words mean, "2026-12-31", and the minute of it. */
+  day: string | null;
+  minute: number | null;
+  from: string;
+  atMs: number;
+  /** Empty for a call. */
+  account: string;
+  thread: string;
+  mail: string;
+  subject: string;
+  /** The recording, and the second in it. Empty for a mail. */
+  call: string;
+  second: number;
+  done: boolean;
+};
+export type Day = {
+  /** Mails are read for it. */
+  on: boolean;
+  /** How many are not read yet. */
+  left: number;
+  /** "model": the text model is not on this PC. Else why mail cannot be read. */
+  trouble: string | null;
+  items: DayItem[];
+};
+
+/** An appointment (PLAN.md section 19). Its words can come from a stranger. */
+export type CalendarEvent = {
+  id: string;
+  account: string;
+  title: string;
+  startMs: number;
+  endMs: number;
+  place: string;
+  /** Where its call is: "Google Meet". Null: it has none to join. */
+  call: string | null;
+  /** How many are invited, with the person. */
+  people: number;
+  /** An invitation the person has not answered. */
+  open: boolean;
+};
+export type Calendar = {
+  /** By account. "signin": this permission is missing. */
+  status: Record<string, MailStatus>;
+  /** Today's and tomorrow's that are not over, the first one first. */
+  events: CalendarEvent[];
+  /** The one that begins soon, or just did. */
+  soon: string | null;
 };
 
 /** How an account is doing. "signin", "client" and "blocked" wait for the
@@ -174,7 +252,8 @@ export type MailState = {
   hasSecret: boolean;
   /** This development build has a Google client of its own, from `.env`. */
   builtIn: boolean;
-  signIn: { waiting: boolean; error: string | null };
+  /** `email` is the account it is for, null when adding one. */
+  signIn: { waiting: boolean; email: string | null; error: string | null };
 };
 
 export const MAIL_COLORS = ["sky", "amber", "violet", "teal", "rose", "lime"] as const;
@@ -233,7 +312,26 @@ export type Meeting = {
   pick: number | null;
   /** The app being recorded. */
   app: number | null;
+  /** How far the transcript is. Null: only the sound is recorded. `trouble`:
+   *  why it waits, "later" for after the call. */
+  transcript: { upToMs: number; trouble: string | null } | null;
+  /** How many moments were marked. */
+  marks: number;
+  /** It ends by itself, with the call in this app. */
+  call: string | null;
 };
+/** A call Notch noticed. */
+export type NoticedCall = { pid: number; name: string };
+/** What came out of a call. `at` is in seconds. */
+export type DigestItem = {
+  at: number;
+  kind: "task" | "decision" | "question";
+  text: string;
+  /** "You", a name, "Others" or empty. */
+  who: string;
+  due: string;
+};
+export type Digest = { title: string; summary: string; items: DigestItem[] };
 /** An app "Others" can be. `call`: it has the microphone open. */
 export type CallApp = { pid: number; name: string; call: boolean };
 /** A recording on this PC. */
@@ -241,18 +339,32 @@ export type SavedMeeting = {
   id: string;
   path: string;
   app: string | null;
+  /** What it was in the calendar. */
+  event: string | null;
   atMs: number;
   lengthMs: number;
-  bytes: number;
+  /** "none": never asked for. "left": some of it is missing. "empty": no words
+   *  were found. */
+  transcript: "none" | "working" | "left" | "empty" | "done";
+  /** How much is not transcribed. */
+  leftMs: number;
+  /** The sound is still there. */
+  sound: boolean;
+  /** The notes are being written. */
+  writing: boolean;
+  digest: Digest | null;
 };
-/** How a recording ended. */
+/** How a recording ended. "over": with its call. "quiet": nobody spoke any
+ *  more. */
 export type MeetingDone = {
-  end: "stopped" | "limit" | "disk" | "folder";
+  end: "stopped" | "over" | "quiet" | "limit" | "disk" | "folder";
   path: string | null;
   lengthMs: number;
   you: boolean;
   others: boolean;
   app: string | null;
+  /** A transcript is being made of it. */
+  transcript: boolean;
 };
 /** The speech engine and the models (by file name) that are on this PC. */
 export type SpeechFiles = { engine: boolean; models: string[] };
@@ -311,10 +423,29 @@ export type Settings = {
    *  clean. */
   cleanup: { choices: Record<string, Choice>; weekly: boolean; lastAuto?: number | null };
   /** Gmail accounts and the user's own Google client ID. */
-  mail: { clientId: string; accounts: MailAccount[]; quiet: QuietHours };
+  mail: {
+    clientId: string;
+    accounts: MailAccount[];
+    quiet: QuietHours;
+    /** The text model on this PC reads new mails for the plan of the day. */
+    plan: boolean;
+    /** Load the pictures a mail has on the internet. */
+    pictures: boolean;
+  };
+  /** `remind`: how many minutes ahead. It is said again when it begins. */
+  calendar: { on: boolean; remind: number; sound: boolean };
   dictation: DictationSettings;
-  /** `told`: the person has read that everyone in a call has to agree. */
-  meeting: { told: boolean };
+  /** `told`: the person has read that everyone in a call has to agree.
+   *  `keepSound`: also once it is transcribed. `auto`: what to do when a call
+   *  begins. `never`: apps whose calls are left alone. */
+  meeting: {
+    told: boolean;
+    keepSound: boolean;
+    markHotkey: string;
+    auto: "ask" | "on" | "off";
+    never: string[];
+    summary: boolean;
+  };
 };
 
 /** The shortcuts are held while talking; empty is off. */
@@ -358,7 +489,8 @@ export const defaultSettings: Settings = {
   paletteHotkey: "Ctrl+K",
   position: null,
   cleanup: { choices: {}, weekly: false },
-  mail: { clientId: "", accounts: [], quiet: { on: false, from: "22:00", to: "07:00" } },
+  mail: { clientId: "", accounts: [], quiet: { on: false, from: "22:00", to: "07:00" }, plan: false, pictures: true },
+  calendar: { on: true, remind: 10, sound: true },
   dictation: {
     hotkey: "Ctrl+Shift+Space",
     microphone: null,
@@ -370,11 +502,11 @@ export const defaultSettings: Settings = {
     editHotkey: "Alt+Win",
     tones: {},
   },
-  meeting: { told: false },
+  meeting: { told: false, keepSound: false, markHotkey: "Ctrl+Alt+M", auto: "ask", never: [], summary: true },
 };
 
 /** The shortcuts Settings can change. */
-export type HotkeyName = "palette" | "dictation" | "edit";
+export type HotkeyName = "palette" | "dictation" | "edit" | "mark";
 
 /** Short-lived views that replace the island's content for a moment. */
 export type TransientKind =
@@ -400,11 +532,18 @@ export type Alert =
   | { kind: "storage-low"; id: number; percent: number; free: number }
   | { kind: "storage-freed"; id: number; freed: number; skipped: { name: string; reason: string }[] }
   | { kind: "mail"; id: number; mails: Mail[] }
+  | { kind: "mail-failed"; id: number; to: string; reason: string }
+  | { kind: "day"; id: number; today: number; all: number }
+  | { kind: "event"; id: number; now: boolean; event: CalendarEvent; more: number }
+  | { kind: "call"; id: number; pid: number; name: string }
+  | { kind: "call-begun"; id: number; name: string }
+  | { kind: "call-quiet"; id: number }
+  | { kind: "notes"; id: number; call: string; title: string; yours: number }
   | ({ kind: "meeting"; id: number } & MeetingDone);
 
 type AlertInput = Alert extends infer A ? (A extends Alert ? Omit<A, "id"> : never) : never;
 
-export type Tab = "home" | "notifications" | "stats" | "mail" | "shelf" | "clipboard" | "dictation" | "system";
+export type Tab = "home" | "today" | "notifications" | "stats" | "mail" | "shelf" | "clipboard" | "dictation" | "system";
 
 export type Timer = {
   durationMs: number;
@@ -452,6 +591,8 @@ type State = {
   dictationHotkey: { key: string; ok: boolean } | null;
   /** And for hold to edit. */
   editHotkey: { key: string; ok: boolean } | null;
+  /** Known only while a call is recorded. */
+  markHotkey: { key: string; ok: boolean } | null;
   dictation: Dictation;
   /** Null until Rust has looked. */
   speech: SpeechFiles | null;
@@ -464,10 +605,18 @@ type State = {
   dictationView: DictationView;
   meeting: Meeting;
   savedMeetings: SavedMeeting[];
+  /** The call the person is in, while it could be recorded. */
+  noticedCall: NoticedCall | null;
+  /** The Meetings view shows what to know before the first recording. */
+  meetingAsk: boolean;
   /** The last storage scan. */
   storage: Storage | null;
   /** Null until Rust reports, or with no account. */
   mail: MailState | null;
+  mailView: "all" | "unread";
+  outgoing: Outgoing[];
+  day: Day;
+  calendar: Calendar;
   /** The clean that is running, or the last one. */
   cleaning: CleanProgress | null;
   cleanPending: CleanPending | null;
@@ -516,6 +665,9 @@ type Actions = {
 
 let seq = 0;
 
+/** Alerts about what can be looked up later just as well. */
+const LISTED = new Set<Alert["kind"]>(["notification", "mail", "day", "notes", "download-done", "device", "storage-low", "storage-freed"]);
+
 export const useIsland = create<State & Actions>()((set, get) => ({
   media: null,
   power: null,
@@ -541,6 +693,7 @@ export const useIsland = create<State & Actions>()((set, get) => ({
   hotkey: null,
   dictationHotkey: null,
   editHotkey: null,
+  markHotkey: null,
   dictation: { phase: "off", text: null, edit: false, request: null, reason: null, device: null, retry: false },
   speech: null,
   writerInstalled: false,
@@ -557,10 +710,19 @@ export const useIsland = create<State & Actions>()((set, get) => ({
     others: { name: null, trouble: null, heard: false },
     pick: null,
     app: null,
+    transcript: null,
+    marks: 0,
+    call: null,
   },
   savedMeetings: [],
+  noticedCall: null,
+  meetingAsk: false,
   storage: null,
   mail: null,
+  mailView: "all",
+  outgoing: [],
+  day: { on: false, left: 0, trouble: null, items: [] },
+  calendar: { status: {}, events: [], soon: null },
   cleaning: null,
   cleanPending: null,
   cleanResult: null,
@@ -593,6 +755,8 @@ export const useIsland = create<State & Actions>()((set, get) => ({
   },
 
   raise: (alert, ms = 4000) => {
+    // A meeting is not missed for a word about something that stays listed.
+    if (get().alert?.kind === "event" && LISTED.has(alert.kind)) return;
     const id = ++seq;
     set({ alert: { ...alert, id } as Alert });
     setTimeout(() => {
@@ -625,7 +789,7 @@ export const useIsland = create<State & Actions>()((set, get) => ({
 
 /* ---------- What the island shows (PLAN.md section 3) ---------- */
 
-export type Persistent = "meeting" | "cleaning" | "media" | "download" | "timer";
+export type Persistent = "meeting" | "cleaning" | "event" | "media" | "download" | "timer";
 
 export type ViewKind =
   | "idle"
@@ -648,6 +812,7 @@ export function persistent(s: State): Persistent[] {
   if (recordingMeeting(s)) out.push("meeting");
   // A clean the person started: shown first, and only for its length.
   if (s.cleaning?.active) out.push("cleaning");
+  if (soonEvent(s)) out.push("event");
   if (m.media && s.media?.hasSession && s.media.playing) out.push("media");
   if (m.downloads && s.downloads.length > 0) out.push("download");
   if (m.timer && s.timer.endsAt !== null) out.push("timer");
@@ -679,9 +844,19 @@ export function pickView(s: State): View {
   return { kind: "idle", bubble: null };
 }
 
+/** The meeting that begins soon. Once it has begun and the person is in a call,
+ *  there is nothing left to remind of. */
+export function soonEvent(s: Pick<State, "calendar" | "noticedCall" | "meeting">) {
+  const { events, soon } = s.calendar;
+  const e = soon === null ? undefined : events.find((e) => e.id === soon);
+  if (!e || (e.startMs <= Date.now() && (s.noticedCall || recordingMeeting(s)))) return null;
+  return e;
+}
+
 export function availableTabs(s: Pick<State, "settings">): Tab[] {
   const m = s.settings.modules;
   const tabs: Tab[] = ["home"];
+  if (m.mail) tabs.push("today");
   if (m.notifications) tabs.push("notifications");
   tabs.push("stats");
   if (m.mail) tabs.push("mail");

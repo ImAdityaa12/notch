@@ -3,15 +3,15 @@
 // as the pill, or on top of whatever is open. Beside a short view (volume, an
 // alert) there is only room for the dot and the time.
 //
-// Starting, choosing what to record and the recordings on this PC are under
-// "Meetings" in the Dictation tab.
-import { AppWindow, FolderOpen, Mic, Pause, Play, Square, Trash } from "lucide-react";
+// Starting, choosing what to record, how far the transcript is and the calls on
+// this PC are under "Meetings" in the Dictation tab.
+import { AppWindow, Captions, FileText, FolderOpen, Mic, Pause, Play, RotateCw, Square, Trash, X } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { Button, Chip, IconButton, icon } from "../island/ui";
+import { Button, Chip, IconButton, Toggle, icon } from "../island/ui";
 import { commands, onLevels } from "../lib/bridge";
 import { ago, clock, cn } from "../lib/format";
 import { useNow } from "../lib/hooks";
-import { useIsland, type CallApp, type Meeting, type MeetingSide, type SavedMeeting } from "../store/island";
+import { speechReady, useIsland, type CallApp, type Meeting, type MeetingSide, type SavedMeeting, type Settings } from "../store/island";
 
 export const MEETING_BAR = { w: 240, h: 36, r: 18 };
 /** The bubble with the dot and up to "1:02:45". */
@@ -48,6 +48,7 @@ const act = (fn: () => void) => (e: MouseEvent) => {
 export function MeetingBar() {
   const phase = useIsland((s) => s.meeting.phase);
   const live = phase === "recording";
+  const marked = useMarked();
   return (
     <div
       role="group"
@@ -57,7 +58,11 @@ export function MeetingBar() {
     >
       <DotAndTime />
       <span className="flex min-w-0 flex-1 flex-col gap-1">
-        {live ? (
+        {marked ? (
+          <span role="status" className="text-12 text-fg">
+            Marked
+          </span>
+        ) : live ? (
           <>
             <Level side={0} />
             <Level side={1} />
@@ -82,6 +87,23 @@ export function MeetingBar() {
   );
 }
 
+/** True for a moment after a mark: with the shortcut nothing else shows that
+ *  it was heard. */
+function useMarked() {
+  const marks = useIsland((s) => s.meeting.marks);
+  const before = useRef(marks);
+  const [marked, setMarked] = useState(false);
+  useEffect(() => {
+    const more = marks > before.current;
+    before.current = marks;
+    if (!more) return setMarked(false);
+    setMarked(true);
+    const id = setTimeout(() => setMarked(false), 1500);
+    return () => clearTimeout(id);
+  }, [marks]);
+  return marked;
+}
+
 /** How loud one side is. Set directly at each reading, like the waveforms, and
  *  without a transition: that would draw frames all through the call. */
 function Level({ side, className }: { side: 0 | 1; className?: string }) {
@@ -104,17 +126,29 @@ function Level({ side, className }: { side: 0 | 1; className?: string }) {
 
 export function Meetings() {
   const meeting = useIsland((s) => s.meeting);
-  const told = useIsland((s) => s.settings.meeting.told);
+  const { told, keepSound } = useIsland((s) => s.settings.meeting);
+  const ready = useIsland(speechReady) === "ok";
   const [pick, setPick] = useState<number | null>(null);
-  const [asking, setAsking] = useState(false);
+  // The question about a call that began can lead here.
+  const asked = useIsland((s) => s.meetingAsk);
+  const noticed = useIsland((s) => s.noticedCall);
+  const [asking, setAsking] = useState<Asking>(null);
   const apps = useCallApps();
+  useEffect(() => () => useIsland.getState().set({ meetingAsk: false }), []);
   if (meeting.phase !== "off") return <Running meeting={meeting} apps={apps} />;
-  const start = () => {
-    if (!told && !asking) return setAsking(true);
-    commands.meetingStart(pick, asking);
-    setAsking(false);
-  };
-  if (asking) return <Consent onStart={start} onCancel={() => setAsking(false)} />;
+  const start = () => (told ? commands.meetingStart(pick) : setAsking("now"));
+  if (asking || asked) {
+    return (
+      <Consent
+        asking={asking ?? "now"}
+        pick={pick}
+        onDone={() => {
+          setAsking(null);
+          useIsland.getState().set({ meetingAsk: false });
+        }}
+      />
+    );
+  }
   const found = apps.find((a) => a.call);
   const chosen = pick !== null && (pick === 0 || apps.some((a) => a.pid === pick)) ? pick : (found?.pid ?? 0);
   return (
@@ -122,25 +156,107 @@ export function Meetings() {
       <div className="flex flex-col gap-2 rounded-xl bg-raised p-3">
         <div className="flex items-center gap-3">
           <span className="min-w-0 flex-1">
-            <span className="block text-13 text-fg">Record a call</span>
-            <span className="block text-12 text-fg-muted">Your microphone and the others, as two sound files</span>
+            <span className="block truncate text-13 text-fg">{noticed ? `Call in ${noticed.name}` : "Record a call"}</span>
+            <span className="block text-12 text-fg-muted">
+              {ready ? "Written down on this PC while you talk" : "Only the sound: there is no speech engine on this PC"}
+            </span>
           </span>
           <Button variant="primary" onClick={start}>
             Record
           </Button>
         </div>
         <Others apps={apps} chosen={chosen} onPick={setPick} />
+        <AutoRow onAsk={() => setAsking("auto")} />
+        <NeverList />
+        {ready && (
+          <div className="flex items-center gap-3">
+            <span className="min-w-0 flex-1">
+              <span className="block text-13 text-fg">Keep the sound</span>
+              <span className="block text-12 text-fg-muted">
+                {keepSound ? "About 230 MB for an hour" : "It is deleted as soon as it is written down"}
+              </span>
+            </span>
+            <Toggle
+              label="Keep the sound"
+              checked={keepSound}
+              onChange={(keepSound) => commands.setSettings({ meeting: { keepSound } })}
+            />
+          </div>
+        )}
       </div>
       <Saved />
     </>
   );
 }
 
+/** What the person is told about: a recording now, or every call from now on. */
+export type Asking = null | "now" | "auto";
+
+const AUTO: [Settings["meeting"]["auto"], string][] = [
+  ["ask", "Ask me"],
+  ["on", "Record it"],
+  ["off", "Do nothing"],
+];
+
+/** What Notch does by itself when a call begins. `onAsk`: the person has not
+ *  read yet what to know before recording. */
+export function AutoRow({ onAsk }: { onAsk: () => void }) {
+  const { auto, told } = useIsland((s) => s.settings.meeting);
+  const now = auto === "on" && !told ? "ask" : auto;
+  return (
+    <div className="flex items-center gap-3">
+      <span className="min-w-0 flex-1 text-13 text-fg">When a call begins</span>
+      <span role="group" aria-label="When a call begins" className="flex shrink-0">
+        {AUTO.map(([id, label]) => (
+          <Chip
+            key={id}
+            selected={id === now}
+            className="px-2.5"
+            onClick={() => (id === "on" && !told ? onAsk() : commands.setSettings({ meeting: { auto: id } }))}
+          >
+            {label}
+          </Chip>
+        ))}
+      </span>
+    </div>
+  );
+}
+
+/** The apps whose calls are left alone. */
+export function NeverList() {
+  const never = useIsland((s) => s.settings.meeting.never);
+  if (never.length === 0) return null;
+  return (
+    <div role="group" aria-label="Never recorded by itself" className="flex flex-wrap items-center gap-1.5">
+      <span className="text-12 text-fg-muted">Never in</span>
+      {never.map((name) => (
+        <button
+          key={name}
+          type="button"
+          title={`Take ${name} off this list`}
+          onClick={() => commands.setSettings({ meeting: { never: never.filter((n) => n !== name) } })}
+          className="flex h-6 items-center gap-1 rounded-md bg-raised-3 px-2 text-12 text-fg-2 hover:text-fg"
+        >
+          {name}
+          <X size={12} strokeWidth={1.5} />
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /** Shown before the first recording. */
 const ASK = "Is it OK with everyone if I record this call to make notes? The recording stays on my PC.";
 
-function Consent({ onStart, onCancel }: { onStart: () => void; onCancel: () => void }) {
+export function Consent({ asking, pick = null, onDone }: { asking: "now" | "auto"; pick?: number | null; onDone: () => void }) {
   const [copied, setCopied] = useState(false);
+  const [always, setAlways] = useState(false);
+  const agree = () => {
+    // One change, so that the two are never saved apart.
+    if (asking === "auto" || always) commands.setSettings({ meeting: { told: true, auto: "on" } });
+    if (asking === "now") commands.meetingStart(pick, true);
+    onDone();
+  };
   return (
     <div className="flex flex-col gap-3 rounded-xl bg-raised p-3">
       <div>
@@ -162,12 +278,20 @@ function Consent({ onStart, onCancel }: { onStart: () => void; onCancel: () => v
         </Button>
       </div>
       <span className="text-12 text-fg-muted">
-        Muting yourself in the call does not mute this. Use Pause for that
+        {asking === "auto"
+          ? "Notch starts when a call begins and stops when it ends. The red dot and the time are in view all along, with Pause and Stop"
+          : "Muting yourself in the call does not mute this. Use Pause for that"}
       </span>
+      {asking === "now" && (
+        <div className="flex items-center gap-3">
+          <span className="min-w-0 flex-1 text-13 text-fg">Record every call by itself from now on</span>
+          <Toggle label="Record every call by itself from now on" checked={always} onChange={setAlways} />
+        </div>
+      )}
       <div className="flex justify-end gap-2">
-        <Button onClick={onCancel}>Cancel</Button>
-        <Button variant="primary" onClick={onStart}>
-          They agreed, record
+        <Button onClick={onDone}>Cancel</Button>
+        <Button variant="primary" onClick={agree}>
+          {asking === "auto" ? "I will ask, switch it on" : "They agreed, record"}
         </Button>
       </div>
     </div>
@@ -214,8 +338,18 @@ const TROUBLE: Record<string, string> = {
   sound: "Windows gives no access to the sound",
 };
 
+/** Why the transcript waits. The sound is kept until it goes on. */
+const WAITS: Record<string, string> = {
+  later: "This PC is too slow for it now. It comes after the call",
+  disk: "It could not be saved. Is the disk full?",
+  "no-engine": "The speech engine is gone. The sound is kept",
+  "no-model": "The speech model is gone. The sound is kept",
+};
+const waits = (why: string) => WAITS[why] ?? "The speech engine has a problem. The sound is kept";
+
 function Running({ meeting, apps }: { meeting: Meeting; apps: CallApp[] }) {
   const { you, others, pick, app } = meeting;
+  const auto = useIsland((s) => s.settings.meeting.auto);
   // The app that is recorded stays in the list while it is silent.
   const listed =
     app !== null && !apps.some((a) => a.pid === app)
@@ -232,8 +366,61 @@ function Running({ meeting, apps }: { meeting: Meeting; apps: CallApp[] }) {
         name={others.name ?? "All PC sound"}
         trouble={others.trouble === "gone" ? `${others.name ?? "The call"} has closed` : null}
       />
+      <TranscriptRow meeting={meeting} />
       <Others apps={listed} chosen={pick === 0 ? 0 : (app ?? (others.trouble === "gone" ? -1 : 0))} onPick={commands.meetingPick} />
-      <span className="text-12 text-fg-muted">Muting yourself in the call does not mute this. Use Pause for that</span>
+      <span className="text-12 text-fg-muted">
+        {meeting.call ? "It stops when the call ends. " : ""}Muting yourself in the call does not mute this. Use Pause for that
+      </span>
+      {meeting.call && auto === "on" && (
+        <Chip
+          selected={false}
+          className="-ml-2 self-start"
+          onClick={() => {
+            commands.meetingIgnore(meeting.call!, true);
+            commands.meetingStop();
+          }}
+        >
+          Stop, and never record {meeting.call}
+        </Chip>
+      )}
+    </div>
+  );
+}
+
+function TranscriptRow({ meeting: { transcript } }: { meeting: Meeting }) {
+  const hotkey = useIsland((s) => s.settings.meeting.markHotkey);
+  const works = useIsland((s) => s.markHotkey?.ok ?? true);
+  const trouble = transcript?.trouble;
+  return (
+    <div className="flex items-center gap-3">
+      <span className="shrink-0 text-fg-2">
+        <FileText {...icon} />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-13 text-fg">Transcript</span>
+        <span
+          role="status"
+          className={cn("block text-12", trouble && trouble !== "later" ? "text-danger" : "text-fg-muted")}
+        >
+          {!transcript
+            ? "No speech engine on this PC, only the sound is kept"
+            : trouble
+              ? waits(trouble)
+              : transcript.upToMs
+                ? `Written down up to ${clock(transcript.upToMs)}`
+                : "The first lines come after a minute"}
+        </span>
+      </span>
+      <span className="flex shrink-0">
+        <Chip selected={false} title={hotkey && works ? `Or press ${hotkey}` : undefined} onClick={commands.meetingMark}>
+          Mark
+        </Chip>
+        {!!transcript?.upToMs && (
+          <Chip selected={false} onClick={() => commands.meetingOpen(null)}>
+            Open
+          </Chip>
+        )}
+      </span>
     </div>
   );
 }
@@ -270,10 +457,11 @@ function SideRow({
   );
 }
 
-/** The recordings on this PC. */
+/** The calls on this PC. */
 function Saved() {
   const all = useIsland((s) => s.savedMeetings);
   const now = useNow(30_000);
+  const ready = useIsland(speechReady) === "ok";
   /** Asked once more before this one goes. */
   const [sure, setSure] = useState<string | null>(null);
   if (all.length === 0) return null;
@@ -286,7 +474,7 @@ function Saved() {
         className="-mx-1 my-0 flex max-h-[132px] list-none flex-col gap-1 overflow-y-auto px-1 py-0 [scrollbar-width:none]"
       >
         {all.map((m) => (
-          <SavedRow key={m.id} meeting={m} now={now} sure={sure === m.id} setSure={setSure} />
+          <SavedRow key={m.id} meeting={m} now={now} ready={ready} sure={sure === m.id} setSure={setSure} />
         ))}
       </ul>
       <span className="text-12 text-fg-muted">They stay on this PC until you delete them</span>
@@ -297,19 +485,34 @@ function Saved() {
 function SavedRow({
   meeting,
   now,
+  ready,
   sure,
   setSure,
 }: {
   meeting: SavedMeeting;
   now: number;
+  /** There is an engine to transcribe with. */
+  ready: boolean;
   sure: boolean;
   setSure: (id: string | null) => void;
 }) {
+  const { transcript, leftMs } = meeting;
+  const state =
+    transcript === "working"
+      ? "writing it down"
+      : transcript === "left"
+        ? `${clock(Math.max(1000, leftMs))} not written down`
+        : transcript === "empty"
+          ? "no words found"
+          : meeting.writing
+            ? "writing the notes"
+            : ago(meeting.atMs, now);
+  const again = transcript === "left" ? "Write down the rest" : "Write it down";
   return (
     <li className="flex h-9 shrink-0 items-center gap-2 rounded-lg bg-raised pr-1 pl-2.5">
-      <span className="min-w-0 flex-1 truncate text-13 text-fg">
-        {meeting.app ?? "Recording"}
-        <span className="pl-2 text-12 text-fg-muted">{ago(meeting.atMs, now)}</span>
+      <span title={meeting.digest?.summary} className="min-w-0 flex-1 truncate text-13 text-fg">
+        {meeting.event || meeting.digest?.title || (meeting.app ?? "Recording")}
+        <span className={cn("pl-2 text-12", transcript === "left" ? "text-danger" : "text-fg-muted")}>{state}</span>
       </span>
       <span className="font-mono text-12 text-fg-2 tabular">{clock(meeting.lengthMs)}</span>
       {sure ? (
@@ -318,6 +521,20 @@ function SavedRow({
         </Chip>
       ) : (
         <span className="flex">
+          {ready && (transcript === "left" || transcript === "none") && (
+            <IconButton label={again} className="size-7" onClick={() => commands.meetingTranscribe(meeting.id)}>
+              {transcript === "left" ? <RotateCw size={14} strokeWidth={1.5} /> : <Captions size={14} strokeWidth={1.5} />}
+            </IconButton>
+          )}
+          {transcript === "done" && (
+            <IconButton
+              label={meeting.digest ? "Open the notes" : "Open the transcript"}
+              className="size-7"
+              onClick={() => commands.desk({ at: "meetings", id: meeting.id })}
+            >
+              <FileText size={14} strokeWidth={1.5} />
+            </IconButton>
+          )}
           <IconButton label="Show the files" className="size-7" onClick={() => commands.openPath(meeting.path)}>
             <FolderOpen size={14} strokeWidth={1.5} />
           </IconButton>

@@ -82,18 +82,38 @@ pub struct Settings {
     pub cleanup: Cleanup,
     /// Gmail accounts and their choices (PLAN.md section 17).
     pub mail: Mail,
+    /// Appointments from Google Calendar (PLAN.md section 19).
+    pub calendar: Calendar,
     /// Dictation choices (PLAN.md section 14).
     pub dictation: Dictation,
     /// Meeting notes (PLAN.md section 16).
     pub meeting: Meeting,
 }
 
-#[derive(Serialize, Deserialize, Clone, PartialEq, Default)]
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Meeting {
     /// The person has read that everyone in a call has to agree to being
     /// recorded. Until then nothing is.
     pub told: bool,
+    /// Keep the sound of a call once it is transcribed.
+    pub keep_sound: bool,
+    /// Marks an important moment, only while a call is recorded. Empty turns
+    /// it off.
+    pub mark_hotkey: String,
+    /// What to do when a call begins: "ask", "on" (record it) or "off".
+    pub auto: String,
+    /// Apps whose calls are never recorded by themselves, by name.
+    pub never: Vec<String>,
+    /// Write down what came out of a call, once it is transcribed.
+    pub summary: bool,
+}
+
+impl Default for Meeting {
+    fn default() -> Self {
+        // Not one that a call app uses: Ctrl+Shift+M mutes in Teams and Discord.
+        Self { told: false, keep_sound: false, mark_hotkey: "Ctrl+Alt+M".into(), auto: "ask".into(), never: Vec::new(), summary: true }
+    }
 }
 
 /// Dictation settings. All are in the settings view except the text model.
@@ -170,13 +190,48 @@ pub struct Cleanup {
 
 /// Mail settings. Sign-ins are not here: they are in Windows Credential
 /// Manager, and this struct is sent to the UI.
-#[derive(Serialize, Deserialize, Clone, PartialEq, Default)]
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Mail {
     /// The user's own Google client ID. Empty: the built-in one, if any.
     pub client_id: String,
     pub accounts: Vec<MailAccount>,
     pub quiet: Quiet,
+    /// The text model on this PC reads new mails and lists what there is to do.
+    /// Off until asked for.
+    pub plan: bool,
+    /// Load the pictures a mail has on the internet. The sender can see that.
+    pub pictures: bool,
+}
+
+impl Default for Mail {
+    fn default() -> Self {
+        Mail { client_id: String::new(), accounts: Vec::new(), quiet: Quiet::default(), plan: false, pictures: true }
+    }
+}
+
+/// It needs a permission of its own at Google, so being on alone reads nothing.
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Calendar {
+    pub on: bool,
+    /// How many minutes ahead to remind of an appointment. It is said again when
+    /// it begins. 0: only then.
+    pub remind: u32,
+    /// With the sound Windows has for reminders.
+    pub sound: bool,
+}
+
+impl Default for Calendar {
+    fn default() -> Self {
+        Self { on: true, remind: 10, sound: true }
+    }
+}
+
+impl Calendar {
+    pub fn lead_ms(&self) -> f64 {
+        self.remind.min(120) as f64 * 60_000.0
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Default)]
@@ -233,6 +288,7 @@ impl Default for Settings {
             position: None,
             cleanup: Cleanup::default(),
             mail: Mail::default(),
+            calendar: Calendar::default(),
             dictation: Dictation::default(),
             meeting: Meeting::default(),
         }
@@ -301,9 +357,15 @@ pub fn set_settings(app: AppHandle, state: State<SettingsState>, patch: Value) -
     }
     if current.modules.dictation != next.modules.dictation {
         crate::dictation::switched(&app, next.modules.dictation);
+        // Transcripts of calls wait while it is off.
+        if next.modules.dictation {
+            let app = app.clone();
+            crate::spawn("meeting-left", move || crate::meeting::finish_left(&app));
+        }
     }
     if current.palette_hotkey != next.palette_hotkey
         || current.dictation != next.dictation
+        || current.meeting != next.meeting
         || current.modules.dictation != next.modules.dictation
     {
         crate::hotkey::refresh();
@@ -438,6 +500,10 @@ mod tests {
         let s: Settings = serde_json::from_str(old).unwrap();
         assert!(!s.modules.dictation && !s.dictation.learn && !s.meeting.told);
         assert_eq!(s.dictation.hotkey, "Ctrl+Shift+Space");
+        assert!(!s.meeting.keep_sound && s.meeting.mark_hotkey == "Ctrl+Alt+M");
+        // Nothing is recorded, and no mail is read, without having been asked.
+        assert!(s.meeting.auto == "ask" && s.meeting.never.is_empty() && !s.mail.plan && s.mail.pictures);
+        assert!(s.calendar.on && s.calendar.remind == 10);
         assert!(s.dictation.cleanup && s.dictation.snippets && s.dictation.tones.is_empty());
         assert_eq!(s.palette_hotkey, "Alt+K");
         assert!(!s.modules.timer && s.modules.mail);

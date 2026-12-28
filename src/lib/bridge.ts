@@ -1,14 +1,18 @@
 // Connects Rust events to the store, and UI actions to Rust commands.
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   useIsland,
   type AppEntry,
   type AppProgram,
+  type Calendar,
+  type CalendarEvent,
   type CallApp,
   type Choice,
   type CleanProgress,
   type Clip,
+  type Day,
   type Device,
   type Dictation,
   type Remembered,
@@ -24,6 +28,8 @@ import {
   type MeetingDone,
   type Microphone,
   type Notice,
+  type NoticedCall,
+  type Outgoing,
   type Power,
   type Privacy,
   type QuietHours,
@@ -65,7 +71,29 @@ const demoCalls: CallApp[] = [
   { pid: 9004, name: "Spotify", call: false },
 ];
 
-type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] };
+/** One line of a transcript. `at` is in seconds; no text: a part is missing. */
+export type Said = { at: number; who: "you" | "others" | "mark"; text: string };
+
+const demoSaid: Said[] = [
+  { at: 4, who: "others", text: "Morning. Can everyone hear me?" },
+  { at: 9, who: "you", text: "Yes, loud and clear. Shall we start with the budget?" },
+  { at: 31, who: "others", text: "The hall wants the deposit by Thursday, or they give the date away." },
+  { at: 44, who: "you", text: "Then I will send it on Wednesday, and copy you in." },
+  { at: 52, who: "mark", text: "" },
+  { at: 71, who: "others", text: "" },
+  { at: 96, who: "others", text: "Good. We go with the smaller van, it saves us two hundred a day." },
+  { at: 118, who: "you", text: "Do we know yet who does the lights in Bergen?" },
+];
+
+type DeepPartial<T> = { [K in keyof T]?: T[K] extends unknown[] ? T[K] : T[K] extends object ? DeepPartial<T[K]> : T[K] };
+
+/** Where the large window opens. */
+export type DeskPlace =
+  | { at: "today" }
+  | { at: "inbox" }
+  | { at: "write" }
+  | { at: "mail"; account: string; thread: string; subject: string; reply?: boolean }
+  | { at: "meetings"; id?: string };
 
 export const commands = {
   media: (action: "toggle" | "next" | "prev") => call("media_command", { action }),
@@ -83,7 +111,8 @@ export const commands = {
    *  back to the app that had it. With `restore` off, focus stays with
    *  whatever the island just brought up. */
   islandKeyboard: (on: boolean, restore = true) =>
-    inApp ? invoke("island_keyboard", { on, restore }).catch(() => {}) : Promise.resolve(),
+    // The large window has the keyboard like any other.
+    inApp && !isDesk ? invoke("island_keyboard", { on, restore }).catch(() => {}) : Promise.resolve(),
 
   setSettings: (patch: DeepPartial<Settings>) => {
     // Show the change at once; Rust publishes the saved result.
@@ -94,6 +123,9 @@ export const commands = {
         ...cur,
         ...patch,
         modules: { ...cur.modules, ...patch.modules },
+        mail: { ...cur.mail, ...patch.mail },
+        calendar: { ...cur.calendar, ...patch.calendar },
+        meeting: { ...cur.meeting, ...patch.meeting },
         dictation: {
           ...cur.dictation,
           ...patch.dictation,
@@ -194,11 +226,37 @@ export const commands = {
     if (inApp) return call("meeting_stop");
     demoMeeting("off");
   },
+  /** Nobody speaks, but the call is not over. */
+  meetingGoOn: () => call("meeting_go_on"),
+  /** Leave this call alone, or (`never`) every call in this app. */
+  meetingIgnore: (name: string, never = false) => {
+    useIsland.getState().set({ noticedCall: null });
+    call("meeting_ignore", { name, never });
+  },
+  /** What was said in a call. */
+  meetingRead: async (id: string): Promise<Said[]> =>
+    inApp ? invoke<Said[]>("meeting_read", { id }).catch(() => []) : demoSaid,
+  /** Write the notes of a call again. */
+  meetingNotes: (id: string) => call("meeting_notes", { id }),
   /** Record another app as "Others", from now on. */
   meetingPick: (pick: number | null) => {
     const s = useIsland.getState();
     s.set({ meeting: { ...s.meeting, pick } });
     call("meeting_pick", { pick });
+  },
+  /** Mark this moment as important, in the transcript. */
+  meetingMark: () => {
+    if (inApp) return call("meeting_mark");
+    const s = useIsland.getState();
+    s.set({ meeting: { ...s.meeting, marks: s.meeting.marks + 1 } });
+  },
+  /** Open the transcript of a recording, or of the one that runs. */
+  meetingOpen: (id: string | null) => call("meeting_open", { id }),
+  /** Transcribe what is missing, or a recording that never was. */
+  meetingTranscribe: (id: string) => {
+    const s = useIsland.getState();
+    s.set({ savedMeetings: s.savedMeetings.map((m) => (m.id === id ? { ...m, transcript: "working" } : m)) });
+    call("meeting_transcribe", { id });
   },
   meetingCopy: (text: string) => call("meeting_copy", { text }),
   meetingDelete: (id: string) => {
@@ -345,12 +403,43 @@ export const commands = {
     call("set_settings", { patch: { mail: { quiet: patch } } });
   },
   mailCheck: () => call("mail_check"),
+  /** Open the large window, at this place. */
+  desk: (at: DeskPlace) => {
+    useIsland.getState().set({ open: false });
+    call("desk_open", { at });
+  },
+  /** Tick something off, take it off the list, or put it off. */
+  dayMark: (id: string, what: "done" | "dropped" | "later" | "open", until?: number) => {
+    const s = useIsland.getState();
+    const items =
+      what === "dropped" || what === "later"
+        ? s.day.items.filter((i) => i.id !== id)
+        : s.day.items.map((i) => (i.id === id ? { ...i, done: what === "done" } : i));
+    s.set({ day: { ...s.day, items } });
+    call("day_mark", { id, what, until });
+  },
+
+  /* Meetings from the calendar (PLAN.md section 19). */
+  /** Open its call, in its app or the browser. */
+  calendarJoin: (id: string) => {
+    const s = useIsland.getState();
+    s.set({ open: false, calendar: { ...s.calendar, soon: s.calendar.soon === id ? null : s.calendar.soon } });
+    call("calendar_join", { id });
+  },
+  /** Do not remind of it any more. */
+  calendarClose: (id: string) => {
+    const s = useIsland.getState();
+    s.set({ calendar: { ...s.calendar, soon: s.calendar.soon === id ? null : s.calendar.soon } });
+    call("calendar_close", { id });
+  },
+  calendarCheck: () => call("calendar_check"),
+
   /** Open a mail in Gmail, in the browser. */
   mailOpen: (m: Pick<Mail, "account" | "id">) => {
     useIsland.getState().set({ open: false });
     call("mail_open", { email: m.account, id: m.id });
   },
-  mailHelp: (page: "project" | "api" | "consent" | "publish" | "client" | "permissions") =>
+  mailHelp: (page: "project" | "api" | "calendar-api" | "consent" | "publish" | "client" | "permissions") =>
     call("mail_help", { page }),
 
   /** Open app search. It takes the keyboard once it shows. */
@@ -665,14 +754,28 @@ const handlers: Handlers = {
   "dictation://recent": (p) => store().set({ recent: p as Recent[] }),
   "dictation://learn": (p) => store().set({ wordOffer: p as WordOffer | null }),
   "dictation://words": (p) => store().set({ remembered: p as Remembered[] }),
+  "meeting://mark-hotkey-status": (p) => store().set({ markHotkey: p as { key: string; ok: boolean } }),
   "meeting://state": (p) => store().set({ meeting: p as Meeting }),
   "meeting://saved": (p) => store().set({ savedMeetings: p as SavedMeeting[] }),
+  "meeting://call": (p) => store().set({ noticedCall: p as NoticedCall | null }),
+  "day://state": (p) => store().set({ day: p as Day }),
+  "calendar://state": (p) => store().set({ calendar: p as Calendar }),
   "dictation://state": (p) => store().set({ dictation: p as Dictation }),
   "stats://snapshot": (p) => store().set({ stats: p as Stats }),
   "glass://wallpaper": (p) => store().set({ wallpaper: p as Wallpaper }),
   "glass://frame": (p) => store().set({ screenFrame: p as ScreenFrame }),
   "storage://state": (p) => store().set({ storage: p as Storage }),
   "mail://state": (p) => store().set({ mail: p as MailState }),
+  "mail://outbox": (p, initial) => {
+    const next = p as Outgoing[];
+    const before = store().outgoing;
+    store().set({ outgoing: next });
+    // Said in the island too: the window may be closed by now.
+    const failed = next.find((o) => o.state === "failed" && before.find((b) => b.id === o.id)?.state === "sending");
+    if (!initial && failed && !isDesk) {
+      store().raise({ kind: "mail-failed", to: failed.to[0] ?? "", reason: failed.reason ?? "" }, 10_000);
+    }
+  },
   "storage://progress": (p) => store().set({ cleaning: p as CleanProgress }),
   "system://fullscreen": (p) => store().set({ fullscreen: p as boolean }),
   "system://away": (p) => store().set({ away: p as boolean }),
@@ -719,6 +822,18 @@ const events: Record<string, (payload: never) => void> = {
   "storage://done": (d: CleanDone) => finished(d),
 
   "meeting://done": (d: MeetingDone) => store().raise({ kind: "meeting", ...d }, 8000),
+  "meeting://ask": (c: NoticedCall) => store().raise({ kind: "call", ...c }, 15_000),
+  "meeting://quiet": (on: boolean) => {
+    const s = store();
+    if (on) s.raise({ kind: "call-quiet" }, 60_000);
+    else if (s.alert?.kind === "call-quiet") s.dismissAlert();
+  },
+  "meeting://begun": (c: NoticedCall) => store().raise({ kind: "call-begun", name: c.name }, 6000),
+  "meeting://notes": (n: { id: string; title: string; app: string | null; yours: number }) =>
+    store().raise({ kind: "notes", call: n.id, title: n.title || (n.app ?? "Call"), yours: n.yours }, 10_000),
+  "calendar://remind": (r: { now: boolean; event: CalendarEvent; more: number }) =>
+    store().raise({ kind: "event", ...r }, r.now ? 30_000 : 15_000),
+  "day://ready": (d: { today: number; all: number }) => store().raise({ kind: "day", ...d }, 10_000),
 
   // Mail that comes while a mail alert is up joins it.
   "mail://new": (mails: Mail[]) => {
@@ -742,6 +857,12 @@ const events: Record<string, (payload: never) => void> = {
     ),
 };
 
+/** This page is the large window, not the island. */
+export const isDesk = inApp ? getCurrentWindow().label === "desk" : new URLSearchParams(location.search).has("desk");
+
+/** What the large window shows. It raises no alerts: the island does. */
+const DESK = ["settings://state", "mail://state", "mail://outbox", "day://state", "calendar://state", "glass://wallpaper", "meeting://state", "meeting://saved", "dictation://installed", "dictation://writer"];
+
 let connected: Promise<void> | null = null;
 
 /** Attach the listeners and replay the snapshot. Once: React's StrictMode
@@ -755,18 +876,17 @@ export function connect() {
 
 async function attach() {
   if (!inApp) return;
+  const wanted = Object.entries(handlers).filter(([event]) => !isDesk || DESK.includes(event));
   await Promise.all([
-    ...Object.entries(handlers).map(([event, fn]) =>
-      listen(event, (e) => fn(e.payload, false)),
-    ),
-    ...Object.entries(events).map(([event, fn]) => listen(event, (e) => fn(e.payload as never))),
+    ...wanted.map(([event, fn]) => listen(event, (e) => fn(e.payload, false))),
+    ...Object.entries(isDesk ? {} : events).map(([event, fn]) => listen(event, (e) => fn(e.payload as never))),
     listen<number>("audio://peak", (e) => peakListeners.forEach((fn) => fn(e.payload))),
     listen<number>("dictation://level", (e) => heard(e.payload)),
     listen<Levels>("meeting://levels", (e) => measured(e.payload)),
   ]);
   // Anything sent before the listeners were attached.
   const snapshot = await invoke<Record<string, unknown>>("snapshot");
-  for (const [event, payload] of Object.entries(snapshot)) {
-    handlers[event]?.(payload, true);
+  for (const [event, fn] of wanted) {
+    if (event in snapshot) fn(snapshot[event], true);
   }
 }

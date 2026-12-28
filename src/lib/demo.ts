@@ -1,7 +1,8 @@
 // Browser-only preview data, so the design can be checked without the app.
 // Open http://localhost:1420/?view=media. The views are listed in VIEWS.
-import { commands, heard, measured } from "./bridge";
-import { useIsland, type Clip, type Mail, type MailAccount, type MailState, type Media, type Meeting, type SavedMeeting, type ShelfItem, type Storage } from "../store/island";
+import { commands, heard, isDesk, measured } from "./bridge";
+import { dayText } from "../modules/day";
+import { useIsland, type Calendar, type CalendarEvent, type Clip, type Day, type DayItem, type Mail, type MailAccount, type MailState, type Media, type Meeting, type SavedMeeting, type ShelfItem, type Storage, type Wallpaper } from "../store/island";
 
 export const VIEWS = [
   "idle",
@@ -73,13 +74,33 @@ export const VIEWS = [
   "meeting-alert",
   "meeting-dictation",
   "meeting-expanded",
+  "meeting-marked",
+  "meeting-later",
+  "meeting-no-engine",
   "meeting-trouble",
   "meeting-ready",
   "meeting-empty",
+  "meeting-writing",
+  "meeting-sound-only",
   "meeting-consent",
   "meeting-saved",
   "meeting-half",
   "meeting-failed",
+  "today",
+  "today-off",
+  "today-connect",
+  "today-waiting",
+  "today-empty",
+  "event",
+  "event-now",
+  "event-soon",
+  "mail-failed",
+  "day",
+  "call",
+  "call-begun",
+  "call-quiet",
+  "call-over",
+  "notes",
 ] as const;
 
 const GB = 1024 ** 3;
@@ -160,7 +181,7 @@ const mailAccounts: MailAccount[] = [
   { email: "sam@lowtide.example", name: "Work", color: "amber", announce: "all" },
   { email: "bookings@lowtide.example", name: "Bookings", color: "violet", announce: "important" },
 ];
-const mailItem = (id: number, account: number, minutes: number, unread: boolean, from: string, subject: string): Mail => ({
+const mailItem = (id: number, account: number, minutes: number, unread: boolean, from: string, subject: string, snippet = "", more: Partial<Mail> = {}): Mail => ({
   id: id.toString(16),
   account: mailAccounts[account].email,
   from,
@@ -168,24 +189,88 @@ const mailItem = (id: number, account: number, minutes: number, unread: boolean,
   subject,
   atMs: now - minutes * 60_000,
   unread,
+  thread: `t${id.toString(16)}`,
+  to: "Sam Reyes",
+  snippet,
+  starred: false,
+  files: false,
+  ...more,
 });
 const mail: MailState = {
   status: Object.fromEntries(mailAccounts.map((a) => [a.email, "ok" as const])),
   hasSecret: true,
   builtIn: false,
-  signIn: { waiting: false, error: null },
+  signIn: { waiting: false, email: null, error: null },
   mails: [
-    mailItem(1, 1, 0, true, "Priya Shah", "Budget approval for the spring tour"),
-    mailItem(2, 0, 7, true, "Mira Okafor", "Photos from Sunday"),
-    mailItem(3, 2, 42, true, "Harbour Hall", "Is 14 March still free? We would need the full backline and an early load-in"),
-    mailItem(4, 1, 95, false, "Jonas Weber", "Re: Stems for Night Ferry"),
+    mailItem(1, 1, 0, true, "Priya Shah", "Budget approval for the spring tour", "Can you look over the numbers and say yes or no by five today? The van is the big one"),
+    mailItem(2, 0, 7, true, "Mira Okafor", "Photos from Sunday", "Here are the best ones. The last two are from the pier", { files: true }),
+    mailItem(3, 2, 42, true, "Harbour Hall", "Is 14 March still free? We would need the full backline and an early load-in", "We had another request for the same evening, so please tell us by Thursday whether you still want it", { files: true }),
+    mailItem(4, 1, 95, false, "Jonas Weber", "Re: Stems for Night Ferry", "The second verse is louder now, have a listen when you get to it", { starred: true }),
     // Markup in a mail is only text.
     mailItem(5, 0, 180, false, "<b>Prize</b> team", "<img src=x onerror=alert(1)> You won"),
-    mailItem(6, 1, 60 * 6, false, "GitHub", "[notch] Release 0.1.9 is out"),
+    mailItem(6, 1, 60 * 6, false, "GitHub", "[notch] Release 0.1.9 is out", "What changed: a call is recorded as two tracks"),
     mailItem(7, 0, 60 * 26, false, "no-reply@trains.example", ""),
-    mailItem(8, 2, 60 * 50, false, "Festival Office", "Contract, signed copy attached"),
+    mailItem(8, 2, 60 * 50, false, "Festival Office", "Contract, signed copy attached", "Both signatures are on it. The deposit is due at the end of the month", { files: true }),
   ],
 };
+
+const later = (days: number) => dayText(new Date(now + days * 24 * 3600_000));
+const dayItem = (id: string, mail: Mail | null, over: Partial<DayItem> & Pick<DayItem, "title">): DayItem => ({
+  id,
+  source: "mail",
+  kind: "do",
+  due: "",
+  day: null,
+  minute: null,
+  from: mail?.from ?? "Zoom",
+  atMs: mail?.atMs ?? now,
+  account: mail?.account ?? "",
+  thread: mail?.thread ?? "",
+  mail: mail?.id ?? "",
+  subject: mail?.subject ?? "Spring tour planning",
+  call: "",
+  second: 0,
+  done: false,
+  ...over,
+});
+const day: Day = {
+  on: true,
+  left: 0,
+  trouble: null,
+  items: [
+    dayItem("a", mail.mails[0], { kind: "reply", title: "Approve the budget for the spring tour", due: "today", day: later(0), minute: 17 * 60 }),
+    dayItem("b", mail.mails[2], { kind: "reply", title: "Tell Harbour Hall whether 14 March is still free", due: "by yesterday", day: later(-1) }),
+    dayItem("c", null, { source: "call", title: "Send the deposit to the hall", due: "Wednesday", day: later(2), call: "2026-05-04 15-00-12", second: 44 }),
+    dayItem("d", mail.mails[7], { kind: "pay", title: "Pay the deposit of 400 euros", due: "by the end of the month", day: later(3) }),
+    dayItem("e", mail.mails[3], { source: "star", kind: "do", title: "Listen to the new stems for Night Ferry" }),
+    dayItem("f", mail.mails[1], { kind: "reply", title: "Thank Mira for the photos", done: true }),
+  ],
+};
+
+const event = (id: string, minutes: number, long: number, title: string, more: Partial<CalendarEvent> = {}): CalendarEvent => ({
+  id,
+  account: mailAccounts[1].email,
+  title,
+  startMs: now + minutes * 60_000,
+  endMs: now + (minutes + long) * 60_000,
+  place: "",
+  call: "Google Meet",
+  people: 4,
+  open: false,
+  ...more,
+});
+const calendar: Calendar = {
+  status: Object.fromEntries(mailAccounts.map((a) => [a.email, "ok" as const])),
+  soon: null,
+  events: [
+    event("e1", 8, 30, "Spring tour planning"),
+    event("e2", 95, 45, "Sound check with Harbour Hall", { call: null, place: "Harbour Hall, stage door", people: 3, account: mailAccounts[2].email }),
+    event("e3", 26 * 60, 60, "Weekly review", { call: "Zoom", people: 6 }),
+  ],
+};
+
+/** A picture for the glass to blur. */
+const wallpaper: Wallpaper = { src: scenery(), w: 1536, h: 864, fit: "cover", color: "#25303c" };
 
 const heardFrom = (name: string | null, trouble: string | null = null, heard = true) => ({ name, trouble, heard });
 const meeting: Meeting = {
@@ -196,21 +281,57 @@ const meeting: Meeting = {
   others: heardFrom("Zoom"),
   pick: null,
   app: 4120,
+  transcript: { upToMs: 700_000, trouble: null },
+  marks: 0,
+  call: "Zoom",
 };
 const savedMeetings: SavedMeeting[] = [
-  { id: "2026-05-04 15-00-12", path: "C:\\meetings\\2026-05-04 15-00-12", app: "Zoom", atMs: now - 2 * 3600_000, lengthMs: 2_714_000, bytes: 174 * MB },
-  { id: "2026-05-03 10-30-41", path: "C:\\meetings\\2026-05-03 10-30-41", app: "Google Chrome", atMs: now - 28 * 3600_000, lengthMs: 4_502_000, bytes: 288 * MB },
-  { id: "2026-05-01 18-05-03", path: "C:\\meetings\\2026-05-01 18-05-03", app: null, atMs: now - 75 * 3600_000, lengthMs: 611_000, bytes: 39 * MB },
+  { id: "2026-05-04 15-00-12", path: "C:\\meetings\\2026-05-04 15-00-12", app: "Zoom", event: null, atMs: now - 2 * 3600_000, lengthMs: 2_714_000, transcript: "done", leftMs: 0, sound: false, writing: false, digest: {
+    title: "Spring tour planning",
+    summary: "The hall wants its deposit by Thursday. The smaller van was chosen because it is cheaper. Who does the lights in Bergen is not settled.",
+    items: [
+      { at: 44, kind: "task", text: "Send the deposit to the hall", who: "You", due: "Wednesday" },
+      { at: 71, kind: "task", text: "Ask Priya for the numbers of last year's tour", who: "You", due: "" },
+      { at: 88, kind: "task", text: "Book the smaller van for 12 to 28 March", who: "Priya", due: "Friday" },
+      { at: 96, kind: "decision", text: "The tour takes the smaller van", who: "", due: "" },
+      { at: 118, kind: "question", text: "Who does the lights in Bergen", who: "", due: "" },
+    ],
+  } },
+  { id: "2026-05-03 10-30-41", path: "C:\\meetings\\2026-05-03 10-30-41", app: "Google Chrome", event: "Design review", atMs: now - 28 * 3600_000, lengthMs: 4_502_000, transcript: "left", leftMs: 132_000, sound: true, writing: false, digest: null },
+  { id: "2026-05-01 18-05-03", path: "C:\\meetings\\2026-05-01 18-05-03", app: null, event: null, atMs: now - 75 * 3600_000, lengthMs: 611_000, transcript: "none", leftMs: 0, sound: true, writing: false, digest: null },
 ];
 
 const demoModels = ["ggml-hindi2hinglish-apex-q5_0.bin", "ggml-large-v3-turbo-q5_0.bin", "ggml-base-q5_1.bin"];
+
+/** Accounts, mails, the plan and calls: what both windows show. */
+export function demoData() {
+  const s = useIsland.getState();
+  s.set({
+    mail,
+    day,
+    calendar,
+    wallpaper,
+    // As if it was in the middle of a laptop's screen, or at its top.
+    screenFrame: isDesk ? { x: 178, y: 42, w: 1536, h: 864 } : { x: Math.round((1536 - innerWidth) / 2), y: 0, w: 1536, h: 864 },
+    savedMeetings,
+    writerInstalled: true,
+    speech: { engine: true, models: demoModels },
+    settings: {
+      ...s.settings,
+      theme: new URLSearchParams(location.search).has("black") ? "classic" : "glass",
+      modules: { ...s.settings.modules, dictation: isDesk },
+      mail: { ...s.settings.mail, clientId: "1234-demo.apps.googleusercontent.com", accounts: mailAccounts, plan: true },
+    },
+  });
+}
 
 export function seedDemo() {
   const view = new URLSearchParams(location.search).get("view") ?? "idle";
   const s = useIsland.getState();
   // Stand-in for a desktop wallpaper behind the transparent window.
-  document.body.style.background = "linear-gradient(160deg, #5b6b7d, #2c3440)";
+  document.body.style.background = `url("${wallpaper.src}") 50% 0 / 1536px 864px no-repeat #25303c`;
   const paused = { ...media, playing: false };
+  demoData();
   s.set({
     media: view === "idle" || view === "idle-recording" ? null : media,
     power: { hasBattery: true, percent: 64, charging: view === "charging", secondsLeft: 11_520, saver: false },
@@ -222,11 +343,6 @@ export function seedDemo() {
     devices: [{ id: "bt1", name: "Pixel Buds Pro", battery: 80 }],
     notificationAccess: "allowed",
     storage,
-    mail,
-    settings: {
-      ...s.settings,
-      mail: { ...s.settings.mail, clientId: "1234-demo.apps.googleusercontent.com", accounts: mailAccounts },
-    },
     apps: [
       { id: "chrome", name: "Google Chrome" },
       { id: "spotify", name: "Spotify" },
@@ -299,6 +415,61 @@ export function seedDemo() {
     case "mail":
       s.set({ open: true, tab: "mail", media: paused });
       break;
+    case "today":
+      s.set({ open: true, tab: "today", media: paused });
+      break;
+    case "today-empty":
+      s.set({ open: true, tab: "today", media: paused, day: { ...day, items: [] }, calendar: { ...calendar, events: [] } });
+      break;
+    case "today-connect":
+      s.set({ open: true, tab: "today", media: paused, calendar: { events: [], soon: null, status: { [mailAccounts[0].email]: "api", [mailAccounts[1].email]: "signin" } } });
+      break;
+    case "today-waiting":
+      s.set({
+        open: true,
+        tab: "today",
+        media: paused,
+        mail: { ...mail, signIn: { waiting: true, email: mailAccounts[1].email, error: null } },
+        calendar: { events: [], soon: null, status: { [mailAccounts[0].email]: "signin", [mailAccounts[1].email]: "signin" } },
+      });
+      break;
+    case "event":
+      s.raise({ kind: "event", event: calendar.events[0], now: false, more: 0 }, 1e9);
+      break;
+    case "event-now":
+      s.raise({ kind: "event", event: event("e1", 0, 30, "Spring tour planning"), now: true, more: 0 }, 1e9);
+      break;
+    case "event-soon":
+      s.set({ calendar: { ...calendar, soon: "e1" }, media: null });
+      break;
+    case "call-quiet":
+      s.set({ meeting });
+      s.raise({ kind: "call-quiet" }, 1e9);
+      break;
+    case "call-over":
+      s.raise({ kind: "meeting", end: "over", path: savedMeetings[0].path, lengthMs: 2_714_000, you: true, others: true, app: "Google Chrome", transcript: true }, 1e9);
+      break;
+    case "today-off": {
+      const { settings } = useIsland.getState();
+      s.set({ open: true, tab: "today", media: paused, day: { on: false, left: 0, trouble: null, items: [] }, settings: { ...settings, mail: { ...settings.mail, plan: false } } });
+      break;
+    }
+    case "mail-failed":
+      s.raise({ kind: "mail-failed", to: "priya.shah@example.com", reason: "offline" }, 1e9);
+      break;
+    case "day":
+      s.raise({ kind: "day", today: 2, all: 5 }, 1e9);
+      break;
+    case "call":
+      s.raise({ kind: "call", pid: 4120, name: "Google Chrome" }, 1e9);
+      break;
+    case "call-begun":
+      s.set({ meeting });
+      s.raise({ kind: "call-begun", name: "Zoom" }, 1e9);
+      break;
+    case "notes":
+      s.raise({ kind: "notes", call: savedMeetings[0].id, title: "Spring tour planning", yours: 1 }, 1e9);
+      break;
     case "mail-trouble":
       s.set({
         open: true,
@@ -318,7 +489,7 @@ export function seedDemo() {
         tab: "mail",
         panel: view === "mail-empty" || view === "mail-connect" ? "tabs" : "mail",
         media: paused,
-        mail: { ...mail, mails: [], status: {}, hasSecret: view === "mail-add", builtIn: view === "mail-built-in", signIn: { waiting: view === "mail-add", error: null } },
+        mail: { ...mail, mails: [], status: {}, hasSecret: view === "mail-add", builtIn: view === "mail-built-in", signIn: { waiting: view === "mail-add", email: null, error: null } },
         settings: { ...settings, mail: { ...settings.mail, accounts: [], clientId: view === "mail-add" || view === "mail-connect" ? settings.mail.clientId : "" } },
       });
       break;
@@ -450,25 +621,38 @@ export function seedDemo() {
     case "meeting-alert":
     case "meeting-dictation":
     case "meeting-expanded":
+    case "meeting-marked":
+    case "meeting-later":
+    case "meeting-no-engine":
     case "meeting-trouble":
     case "meeting-ready":
     case "meeting-empty":
+    case "meeting-writing":
+    case "meeting-sound-only":
     case "meeting-consent": {
       const { settings } = useIsland.getState();
-      const off = view === "meeting-ready" || view === "meeting-empty" || view === "meeting-consent";
-      const panel = off || view === "meeting-expanded" || view === "meeting-trouble";
+      const off = ["ready", "empty", "writing", "sound-only", "consent"].some((v) => view === `meeting-${v}`);
+      const panel = off || ["expanded", "later", "no-engine", "trouble"].some((v) => view === `meeting-${v}`);
       s.set({
         open: panel,
         tab: "dictation",
         dictationView: "meetings",
         media: paused,
-        settings: { ...settings, modules: { ...settings.modules, dictation: true }, meeting: { told: view !== "meeting-consent" } },
-        savedMeetings: view === "meeting-empty" ? [] : savedMeetings,
+        settings: { ...settings, modules: { ...settings.modules, dictation: true }, meeting: { ...settings.meeting, told: view !== "meeting-consent" } },
+        speech: { engine: view !== "meeting-sound-only", models: demoModels },
+        savedMeetings:
+          view === "meeting-empty"
+            ? []
+            : view === "meeting-writing"
+              ? savedMeetings.map((m, i) => ({ ...m, transcript: i ? "empty" : "working" }))
+              : savedMeetings,
         meeting: {
           ...meeting,
           ...(off && { phase: "off" }),
           ...(view === "meeting-paused" && { phase: "paused" }),
-          ...(view === "meeting-trouble" && { you: heardFrom("Headset (Pixel Buds Pro)", null, false), others: heardFrom("Zoom", "gone"), app: null }),
+          ...(view === "meeting-later" && { transcript: { upToMs: 118_000, trouble: "later" } }),
+          ...(view === "meeting-no-engine" && { transcript: null }),
+          ...(view === "meeting-trouble" && { transcript: { upToMs: 430_000, trouble: "engine" }, you: heardFrom("Headset (Pixel Buds Pro)", null, false), others: heardFrom("Zoom", "gone"), app: null }),
         },
       });
       if (view === "meeting-volume") s.flash("volume", 1e9);
@@ -478,6 +662,8 @@ export function seedDemo() {
       if (view === "meeting-dictation") {
         s.set({ dictation: { phase: "listening", text: null, edit: false, request: null, reason: null, device: null, retry: false } });
       }
+      // Again and again: it goes away by itself.
+      if (view === "meeting-marked") setInterval(commands.meetingMark, 1400);
       if (view === "meeting-consent") setTimeout(() => demoPress("Record"), 300);
       // One side talks, then the other.
       if (!off && view !== "meeting-paused" && view !== "meeting-trouble") {
@@ -491,10 +677,10 @@ export function seedDemo() {
     }
     case "meeting-saved":
     case "meeting-half":
-      s.raise({ kind: "meeting", end: "stopped", path: savedMeetings[0].path, lengthMs: 2_714_000, you: true, others: view === "meeting-saved", app: "Zoom" }, 1e9);
+      s.raise({ kind: "meeting", end: "stopped", path: savedMeetings[0].path, lengthMs: 2_714_000, you: true, others: view === "meeting-saved", app: "Zoom", transcript: true }, 1e9);
       break;
     case "meeting-failed":
-      s.raise({ kind: "meeting", end: "disk", path: savedMeetings[0].path, lengthMs: 611_000, you: true, others: true, app: "Zoom" }, 1e9);
+      s.raise({ kind: "meeting", end: "disk", path: savedMeetings[0].path, lengthMs: 611_000, you: true, others: true, app: "Zoom", transcript: true }, 1e9);
       break;
     case "timer":
       s.set({ media: paused });
@@ -585,6 +771,12 @@ function demoType(text: string) {
 /** Press a button by its text. */
 function demoPress(text: string) {
   [...document.querySelectorAll("button")].find((b) => b.textContent === text)?.click();
+}
+
+/** Hills in the evening, for a desktop. */
+function scenery() {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="768" height="432"><defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#27506e"/><stop offset=".55" stop-color="#c98a5e"/><stop offset="1" stop-color="#e6b483"/></linearGradient></defs><rect width="768" height="432" fill="url(#s)"/><circle cx="560" cy="210" r="38" fill="#ffe2b0"/><path d="M0 270 140 190l150 90 130-70 170 90 178-80v202H0z" fill="#3a4a63"/><path d="M0 330 190 260l210 80 180-60 188 60v92H0z" fill="#1e2a3a"/></svg>`;
+  return `data:image/svg+xml;base64,${btoa(svg)}`;
 }
 
 /** A soft two-tone square standing in for album art. */
