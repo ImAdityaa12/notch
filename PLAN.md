@@ -989,7 +989,8 @@ Known limits:
 
 | Part | Where | Approach |
 |---|---|---|
-| Noticing a call | `meeting/watch.rs` | Looks every 4 seconds, and every 2 while recording. A meeting app counts after 4 seconds with the microphone open, a browser or a chat app after 10. Then it asks, or records, as the person chose |
+| Noticing a call | `meeting/watch.rs` | Looks every 4 seconds, and every 2 while recording. A meeting app counts after 4 seconds with the microphone open, a browser or a chat app after 10 with sound as well. Then it asks, or records, as the person chose |
+| Meeting or not | `meeting/watch.rs`, `sites.rs` | Surely a meeting: Zoom, Teams, Webex, GoToMeeting, a Slack huddle, and in a browser Google Meet, Zoom, Teams or a Slack huddle, known by the window's title. Only these begin by themselves. Any other call is asked about, also with "Record it" chosen. In Discord, the app and the site, the question stays for 5 seconds instead of 15: those are mostly friends. A meeting counts before a call in Discord that is still open, and each call is asked about once |
 | The end | `meeting/watch.rs` | Nothing from the app for 8 seconds, neither microphone nor sound. For a browser that goes on playing something else: 30 seconds without the microphone. When nobody speaks for 2 minutes, the island asks, and it ends 30 seconds later. Then the notes begin |
 | Notes | `meeting/notes.rs` | The text model on this PC reads the finished transcript, about fifteen minutes at a time, and fills in one form: title, summary, the person's tasks, the others' tasks, what was agreed, what is still open. Each point keeps its second. Saved as `summary.md` beside the transcript. Qwen3.5 4B if it is on the PC, else the 2B of dictation |
 | Island | `modules/Meeting.tsx`, `Transient.tsx` | The question "Call in Zoom", "Recording this call" with Stop, "Notes are ready", and "When a call begins" under Meetings |
@@ -999,6 +1000,7 @@ Known limits:
 - Recording by itself needs the notice about consent to be read first. Until then the choice stays "Ask me".
 - The red dot, the time, Pause and Stop are in view as for any recording.
 - A call the person stopped or did not want is left alone until it is over. "Never" leaves an app out for good.
+- What a browser's call is on is remembered until the call is over, because the person goes to other pages. If the call's page was never in front, Notch asks.
 - A recording ends with its call, so it cannot run into the next one. One that was begun by hand takes the recorded app as its call as soon as that app has the microphone open.
 - A call that seemed to be over and goes on is recorded again, as another recording.
 
@@ -1009,7 +1011,7 @@ Known limits:
 - The 2B model did not understand the call, which is full of words the speech model got wrong. The 4B one did. It takes about 85 seconds for this call on the dev laptop, with the speech model closed meanwhile.
 - The person had to stop the recording. The end is noticed sooner now, also for recordings begun by hand, and by silence.
 
-**Not tested:** the new rules for the end in a real call, voice messages and games in daily use, and an hour-long real transcript.
+**Not tested:** the titles of a real Google Meet, Zoom, Teams or Slack call in a browser, and a real Slack huddle (the rules were checked with made-up ones); the new rules for the end in a real call, voice messages and games in daily use, and an hour-long real transcript.
 
 Known limits:
 - The model still gets things wrong: in the real call it put one agreement the wrong way round in the summary, and listed similar tasks twice. So every point leads to its line in the transcript.

@@ -11,6 +11,7 @@ mod calls;
 mod loopback;
 mod notes;
 mod scribe;
+mod sites;
 mod speech;
 mod track;
 mod transcript;

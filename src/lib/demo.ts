@@ -461,7 +461,7 @@ export function seedDemo() {
       s.raise({ kind: "day", today: 2, all: 5 }, 1e9);
       break;
     case "call":
-      s.raise({ kind: "call", pid: 4120, name: "Google Chrome" }, 1e9);
+      s.raise({ kind: "call", pid: 4120, name: "Chrome", site: "Google Meet" }, 1e9);
       break;
     case "call-begun":
       s.set({ meeting });

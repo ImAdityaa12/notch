@@ -822,13 +822,14 @@ const events: Record<string, (payload: never) => void> = {
   "storage://done": (d: CleanDone) => finished(d),
 
   "meeting://done": (d: MeetingDone) => store().raise({ kind: "meeting", ...d }, 8000),
-  "meeting://ask": (c: NoticedCall) => store().raise({ kind: "call", ...c }, 15_000),
+  // Mostly friends in Discord: a short question is enough.
+  "meeting://ask": (c: NoticedCall) => store().raise({ kind: "call", ...c }, (c.site ?? c.name) === "Discord" ? 5000 : 15_000),
   "meeting://quiet": (on: boolean) => {
     const s = store();
     if (on) s.raise({ kind: "call-quiet" }, 60_000);
     else if (s.alert?.kind === "call-quiet") s.dismissAlert();
   },
-  "meeting://begun": (c: NoticedCall) => store().raise({ kind: "call-begun", name: c.name }, 6000),
+  "meeting://begun": (c: NoticedCall) => store().raise({ kind: "call-begun", name: c.site ?? c.name }, 6000),
   "meeting://notes": (n: { id: string; title: string; app: string | null; yours: number }) =>
     store().raise({ kind: "notes", call: n.id, title: n.title || (n.app ?? "Call"), yours: n.yours }, 10_000),
   "calendar://remind": (r: { now: boolean; event: CalendarEvent; more: number }) =>

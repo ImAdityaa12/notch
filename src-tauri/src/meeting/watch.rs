@@ -2,8 +2,10 @@
 //! is over, or asks first. Which of the two is the person's choice, made once.
 //!
 //! Only apps that are known for calls count, and only when they really are in
-//! one. A call the person stopped or did not want is left alone until it is
-//! over, and an app can be left out for good.
+//! one. What is surely a meeting (Zoom, Teams, a Slack huddle, Google Meet) can
+//! begin by itself. Any other call may be friends, as in Discord, so that is
+//! always a question. A call the person stopped or did not want is left alone
+//! until it is over, and an app can be left out for good.
 
 use std::{
     collections::HashMap,
@@ -18,10 +20,11 @@ use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 
 use super::{
     begin,
-    calls::{self, Audio, Kind},
+    calls::{self, App, Audio, Kind},
     current, get,
+    sites::{self, Site},
 };
-use crate::{bus::publish, dictation, island, settings};
+use crate::{bus::publish, dictation, island, running, settings};
 
 const LOOK: Duration = Duration::from_secs(4);
 /// More often while one is recorded, so that it ends soon after the call.
@@ -47,6 +50,8 @@ const HUSH_END: u64 = 150_000;
 pub struct Call {
     pub pid: u32,
     pub name: String,
+    /// What the call is on, when the app is a browser: "Google Meet".
+    pub site: Option<&'static str>,
 }
 
 #[derive(Default)]
@@ -56,39 +61,72 @@ struct Watch {
     /// Calls that are not to be recorded, by app, and since when the app is
     /// not in one any more.
     left: HashMap<String, Option<u64>>,
+    /// Calls the person was asked about, kept in the same way: once is enough.
+    asked: HashMap<String, Option<u64>>,
+    /// What the calls in browsers are on, by process. Kept for the whole call:
+    /// the person goes to other pages during it.
+    sites: HashMap<u32, Site>,
     /// Since when the recorded app gives nothing, and has no microphone.
     quiet: Option<u64>,
     alone: Option<u64>,
 }
 
+/// Drop the apps that are not in their call any more.
+fn while_in_call(apps: &mut HashMap<String, Option<u64>>, now: u64, audio: &Audio) {
+    apps.retain(|name, over| {
+        if audio.apps().iter().any(|a| a.call && a.name == *name) {
+            *over = None;
+            return true;
+        }
+        now - *over.get_or_insert(now) < QUIET
+    });
+}
+
 impl Watch {
-    /// The call the person is in, once that is sure.
-    fn look(&mut self, now: u64, audio: &Audio, never: &[String]) -> Option<(Call, Kind)> {
-        self.left.retain(|name, over| {
-            if audio.apps().iter().any(|a| a.call && a.name == *name) {
-                *over = None;
-                return true;
+    /// The call the person is in, once it surely is one, and whether it is a
+    /// meeting. `titles`: of the windows of a process.
+    fn look(&mut self, now: u64, audio: &Audio, never: &[String], titles: impl Fn(u32) -> Vec<String>) -> Option<(Call, bool)> {
+        while_in_call(&mut self.left, now, audio);
+        while_in_call(&mut self.asked, now, audio);
+        self.sites.retain(|&pid, _| audio.calls().any(|a| a.pid == pid));
+        for a in audio.calls().filter(|a| a.kind() == Kind::Browser) {
+            if let Some(site) = sites::find(&titles(a.pid)) {
+                // A chat that is looked at does not make a meeting one.
+                if site.meeting || !self.sites.contains_key(&a.pid) {
+                    self.sites.insert(a.pid, site);
+                }
             }
-            now - *over.get_or_insert(now) < QUIET
-        });
-        let found = audio.calls().find(|a| {
-            let sure = match a.kind() {
+        }
+        let is_meeting = |a: &App| match a.kind() {
+            Kind::Meeting | Kind::Huddle => true,
+            Kind::Browser => self.sites.get(&a.pid).is_some_and(|s| s.meeting),
+            Kind::Chat | Kind::Other => false,
+        };
+        let there = audio.calls().filter(|a| {
+            let is_call = match a.kind() {
                 Kind::Meeting => true,
-                Kind::Chat | Kind::Browser => a.has_sound(),
+                Kind::Huddle | Kind::Chat | Kind::Browser => a.has_sound(),
                 Kind::Other => false,
             };
-            sure && !never.contains(&a.name) && !self.left.contains_key(&a.name)
+            is_call && !never.contains(&a.name) && !self.left.contains_key(&a.name)
         });
+        // Friends may be in Discord all the while: a meeting counts first, then a
+        // call nobody was asked about, then the one from before.
+        let before = self.seen.as_ref().map(|(c, _)| c.pid);
+        let found = there.min_by_key(|a| (!is_meeting(a), self.asked.contains_key(&a.name), before != Some(a.pid)));
         let Some(app) = found else {
             self.seen = None;
             return None;
         };
-        if self.seen.as_ref().is_none_or(|(c, _)| c.pid != app.pid) {
-            self.seen = Some((Call { pid: app.pid, name: app.name.clone() }, now));
+        let meeting = is_meeting(app);
+        if before != Some(app.pid) {
+            self.seen = Some((Call { pid: app.pid, name: app.name.clone(), site: None }, now));
         }
-        let (call, since) = self.seen.as_ref()?;
+        let site = self.sites.get(&app.pid);
+        let (call, since) = self.seen.as_mut()?;
+        call.site = site.map(|s| s.name);
         let wait = if app.kind() == Kind::Meeting { SURE } else { SURE_ELSEWHERE };
-        (now - since >= wait).then(|| (call.clone(), app.kind()))
+        (now - *since >= wait).then(|| (call.clone(), meeting))
     }
 
     /// Whether the recorded call is over.
@@ -182,10 +220,8 @@ pub fn start(app: &AppHandle) {
 fn run(app: &AppHandle) {
     let clock = Instant::now();
     let mut watch = Watch::default();
-    // The app being recorded unless its call is over, and the call last asked
-    // about.
+    // The app being recorded, unless its call is over.
     let mut recorded: Option<String> = None;
-    let mut asked: Option<Call> = None;
     loop {
         thread::sleep(if current().is_some() { LOOK_CLOSELY } else { LOOK });
         let now = clock.elapsed().as_millis() as u64;
@@ -194,7 +230,12 @@ fn run(app: &AppHandle) {
 
         if let Some(m) = current() {
             offer(app, None);
+            // The next call may be on another one.
+            watch.sites.clear();
             recorded = get(&m.following).clone();
+            if let Some(name) = &recorded {
+                watch.asked.remove(name);
+            }
             let audio = calls::read();
             // Begun by hand, it ends with its call all the same.
             let call = {
@@ -224,13 +265,14 @@ fn run(app: &AppHandle) {
         let s = settings::get(app);
         let wanted = s.modules.dictation && s.meeting.auto != "off" && !island::is_paused(app);
         // Most of the time nobody uses the microphone, and that is quick to see.
-        if !wanted || (watch.left.is_empty() && !calls::is_listening()) {
+        if !wanted || (watch.left.is_empty() && watch.asked.is_empty() && !calls::is_listening()) {
             watch.seen = None;
-            asked = None;
+            watch.sites.clear();
+            watch.asked.clear();
             offer(app, None);
             continue;
         }
-        let Some((call, kind)) = watch.look(now, &calls::read(), &s.meeting.never) else {
+        let Some((call, meeting)) = watch.look(now, &calls::read(), &s.meeting.never, running::titles) else {
             offer(app, None);
             continue;
         };
@@ -238,18 +280,16 @@ fn run(app: &AppHandle) {
         if dictation::Speech::new(app).lacks().is_some() {
             continue;
         }
-        // Talking to friends in a game is no meeting.
-        let playing = island::is_hidden(app);
-        if s.meeting.auto == "on" && s.meeting.told {
-            if !(playing && kind == Kind::Chat) && begin(app, Some(call.pid), Some(call.name.clone())) {
+        if meeting && s.meeting.auto == "on" && s.meeting.told {
+            if begin(app, Some(call.pid), Some(call.name.clone())) {
                 let _ = app.emit("meeting://begun", call);
             }
             continue;
         }
         offer(app, Some(call.clone()));
-        if !playing && asked.as_ref() != Some(&call) {
-            let _ = app.emit("meeting://ask", call.clone());
-            asked = Some(call);
+        // Not above a game, where friends talk.
+        if !island::is_hidden(app) && watch.asked.insert(call.name.clone(), None).is_none() {
+            let _ = app.emit("meeting://ask", call);
         }
     }
 }
@@ -277,7 +317,12 @@ mod tests {
     use super::*;
     use crate::meeting::calls::tests::{audio, session};
 
-    const PROGRAMS: [(u32, &str); 4] = [(1, "spotify.exe"), (2, "chrome.exe"), (3, "zoom.exe"), (4, "discord.exe")];
+    const PROGRAMS: [(u32, &str); 6] =
+        [(1, "spotify.exe"), (2, "chrome.exe"), (3, "zoom.exe"), (4, "discord.exe"), (5, "slack.exe"), (6, "whatsapp.exe")];
+
+    fn untitled(_: u32) -> Vec<String> {
+        Vec::new()
+    }
 
     /// These apps: process, microphone, sound.
     fn with(apps: &[(u32, bool, bool)]) -> Audio {
@@ -294,22 +339,102 @@ mod tests {
     #[test]
     fn a_call_is_noticed_once_it_is_sure() {
         let mut w = Watch::default();
-        let pid = |found: Option<(Call, Kind)>| found.map(|(c, _)| c.pid);
+        let pid = |found: Option<(Call, bool)>| found.map(|(c, _)| c.pid);
         let zoom = with(&[(1, false, true), (3, true, false)]);
-        assert_eq!(pid(w.look(0, &zoom, &[])), None);
-        assert_eq!(pid(w.look(SURE, &zoom, &[])), Some(3));
+        assert_eq!(pid(w.look(0, &zoom, &[], untitled)), None);
+        assert_eq!(pid(w.look(SURE, &zoom, &[], untitled)), Some(3));
         // Music, or a voice message in a browser.
         for other in [with(&[(1, false, true)]), with(&[(2, true, false)])] {
-            assert_eq!(pid(w.look(50_000, &other, &[])), None);
-            assert_eq!(pid(w.look(90_000, &other, &[])), None);
+            assert_eq!(pid(w.look(50_000, &other, &[], untitled)), None);
+            assert_eq!(pid(w.look(90_000, &other, &[], untitled)), None);
         }
         // A meeting in the browser takes a little longer.
         let meet = with(&[(2, true, true)]);
-        assert_eq!(pid(w.look(100_000, &meet, &[])), None);
-        assert_eq!(pid(w.look(100_000 + SURE, &meet, &[])), None);
-        assert_eq!(pid(w.look(100_000 + SURE_ELSEWHERE, &meet, &[])), Some(2));
+        assert_eq!(pid(w.look(100_000, &meet, &[], untitled)), None);
+        assert_eq!(pid(w.look(100_000 + SURE, &meet, &[], untitled)), None);
+        assert_eq!(pid(w.look(100_000 + SURE_ELSEWHERE, &meet, &[], untitled)), Some(2));
         // An app that is left out.
-        assert_eq!(pid(w.look(200_000, &meet, &[name(&meet, 2)])), None);
+        assert_eq!(pid(w.look(200_000, &meet, &[name(&meet, 2)], untitled)), None);
+    }
+
+    #[test]
+    fn only_a_sure_meeting_begins_by_itself() {
+        // Which call there is after a while, what it is on, and whether it is a
+        // meeting.
+        let after = |w: &mut Watch, from: u64, pid: u32, title: &str| {
+            let audio = with(&[(pid, true, true)]);
+            let titles = |_| vec![title.to_string()];
+            w.look(from, &audio, &[], titles);
+            w.look(from + SURE_ELSEWHERE, &audio, &[], titles).map(|(c, meeting)| (c.pid, c.site, meeting))
+        };
+        let fresh = |pid, title| after(&mut Watch::default(), 0, pid, title);
+        let meet = "Meet - abc-defg-hij - Google Chrome";
+        let discord = "Discord | Friends - Google Chrome";
+        assert_eq!(fresh(3, ""), Some((3, None, true)));
+        assert_eq!(fresh(5, ""), Some((5, None, true)));
+        assert_eq!(fresh(2, meet), Some((2, Some("Google Meet"), true)));
+        // It could be anything: ask.
+        assert_eq!(fresh(6, ""), Some((6, None, false)));
+        assert_eq!(fresh(2, "Some page"), Some((2, None, false)));
+        assert_eq!(fresh(4, ""), Some((4, None, false)));
+        assert_eq!(fresh(2, discord), Some((2, Some("Discord"), false)));
+
+        // Another page in front does not change what the call is on.
+        for (title, there) in [(meet, Some((2, Some("Google Meet"), true))), (discord, Some((2, Some("Discord"), false)))] {
+            let mut w = Watch::default();
+            after(&mut w, 0, 2, title);
+            assert_eq!(after(&mut w, 20_000, 2, "Some page"), there);
+            // The next call does.
+            w.look(50_000, &with(&[]), &[], untitled);
+            assert_eq!(after(&mut w, 60_000, 2, "Some page"), Some((2, None, false)));
+        }
+        let mut w = Watch::default();
+        after(&mut w, 0, 2, meet);
+        assert_eq!(after(&mut w, 20_000, 2, discord), Some((2, Some("Google Meet"), true)));
+
+        // A meeting while friends talk in Discord, which was asked about.
+        let both = with(&[(4, true, true), (2, true, true)]);
+        let mut w = Watch::default();
+        w.look(0, &both, &[], |_| vec![meet.into()]);
+        assert_eq!(w.look(SURE_ELSEWHERE, &both, &[], |_| vec![meet.into()]).map(|(c, _)| c.pid), Some(2));
+    }
+
+    #[test]
+    fn each_call_is_asked_about_once() {
+        let pid = |found: Option<(Call, bool)>| found.map(|(c, _)| c.pid);
+        let discord = with(&[(4, true, true)]);
+        let both = with(&[(4, true, true), (6, true, true)]);
+        let mut w = Watch::default();
+        w.look(0, &discord, &[], untitled);
+        assert_eq!(pid(w.look(10_000, &discord, &[], untitled)), Some(4));
+        w.asked.insert(name(&discord, 4), None);
+        // Another call comes: it may be the one that matters.
+        assert_eq!(w.look(14_000, &both, &[], untitled), None);
+        assert_eq!(pid(w.look(24_000, &both, &[], untitled)), Some(6));
+        w.asked.insert(name(&both, 6), None);
+        // Then it stays with that one, and does not go to and fro.
+        assert_eq!(pid(w.look(28_000, &both, &[], untitled)), Some(6));
+        // Muted for a moment is the same call, later is another.
+        w.look(32_000, &with(&[]), &[], untitled);
+        w.look(40_000, &discord, &[], untitled);
+        assert!(w.asked.contains_key(&name(&discord, 4)));
+        w.look(50_000, &with(&[]), &[], untitled);
+        w.look(50_000 + QUIET, &with(&[]), &[], untitled);
+        assert!(w.asked.is_empty());
+    }
+
+    /// By hand: the call Notch notices on this PC now, and whether it takes it
+    /// for a meeting.
+    /// `cargo test the_call_now -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn the_call_now() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        let mut w = Watch::default();
+        w.look(0, &calls::read(), &[], running::titles);
+        println!("noticed: {:?}", w.look(SURE_ELSEWHERE, &calls::read(), &[], running::titles));
     }
 
     #[test]
@@ -318,17 +443,17 @@ mod tests {
         let zoom = with(&[(3, true, true)]);
         w.leave(name(&zoom, 3));
         for t in (0..60_000).step_by(4000) {
-            assert_eq!(w.look(t, &zoom, &[]), None);
+            assert_eq!(w.look(t, &zoom, &[], untitled), None);
         }
         // Muted for a moment is not over.
-        assert_eq!(w.look(60_000, &with(&[]), &[]), None);
-        assert_eq!(w.look(70_000, &zoom, &[]), None);
-        assert_eq!(w.look(80_000, &zoom, &[]), None);
+        assert_eq!(w.look(60_000, &with(&[]), &[], untitled), None);
+        assert_eq!(w.look(70_000, &zoom, &[], untitled), None);
+        assert_eq!(w.look(80_000, &zoom, &[], untitled), None);
         // The next one is another call.
-        w.look(100_000, &with(&[]), &[]);
-        w.look(100_000 + QUIET, &with(&[]), &[]);
-        assert_eq!(w.look(130_000, &zoom, &[]), None);
-        assert!(w.look(140_000, &zoom, &[]).is_some());
+        w.look(100_000, &with(&[]), &[], untitled);
+        w.look(100_000 + QUIET, &with(&[]), &[], untitled);
+        assert_eq!(w.look(130_000, &zoom, &[], untitled), None);
+        assert!(w.look(140_000, &zoom, &[], untitled).is_some());
     }
 
     #[test]

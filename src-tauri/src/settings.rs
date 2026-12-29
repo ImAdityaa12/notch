@@ -101,7 +101,8 @@ pub struct Meeting {
     /// Marks an important moment, only while a call is recorded. Empty turns
     /// it off.
     pub mark_hotkey: String,
-    /// What to do when a call begins: "ask", "on" (record it) or "off".
+    /// What to do when a call begins: "ask", "on" (record what is surely a
+    /// meeting, and ask about other calls) or "off".
     pub auto: String,
     /// Apps whose calls are never recorded by themselves, by name.
     pub never: Vec<String>,

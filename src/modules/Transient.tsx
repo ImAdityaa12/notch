@@ -298,12 +298,12 @@ export function AlertView() {
     case "call": {
       const meetings = { open: true, panel: "tabs", tab: "dictation", tabAsked: true, dictationView: "meetings" } as const;
       tile = <Mic {...icon} className="text-fg-2" />;
-      title = `Call in ${alert.name}`;
+      title = `Call in ${alert.site ?? alert.name}`;
       detail = "Record and make notes";
       onClick = () => set(meetings);
       actions = (
         <>
-          <Button variant="primary" onClick={act(() => (told ? commands.meetingStart(null) : set({ ...meetings, meetingAsk: true })))}>
+          <Button variant="primary" onClick={act(() => (told ? commands.meetingStart(alert.pid) : set({ ...meetings, meetingAsk: true })))}>
             Record
           </Button>
           <IconButton label="Not now" onClick={act(() => commands.meetingIgnore(alert.name))}>

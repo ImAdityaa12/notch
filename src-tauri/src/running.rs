@@ -31,7 +31,7 @@ use windows::{
             WindowsAndMessaging::{
                 BringWindowToTop, EnumChildWindows, EnumWindows, GetClassNameW,
                 GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowRect,
-                GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+                GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
                 SetForegroundWindow, ShowWindow, ShowWindowAsync, GWL_EXSTYLE, GW_OWNER,
                 SW_MINIMIZE, SW_RESTORE, SW_SHOW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
                 WS_EX_TOOLWINDOW,
@@ -226,6 +226,24 @@ fn focus(h: isize) {
         let _ = BringWindowToTop(w);
         let _ = SetForegroundWindow(w);
     }
+}
+
+/// What the windows of this process are called, front to back. For a browser
+/// that is the page in front in each of them.
+pub fn titles(process: u32) -> Vec<String> {
+    let mut handles: Vec<HWND> = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(collect), LPARAM(&mut handles as *mut Vec<HWND> as isize));
+    }
+    let ours = handles.into_iter().filter(|&h| pid(h) == process && unsafe { IsWindowVisible(h) }.as_bool());
+    ours.map(title).filter(|t| !t.is_empty()).collect()
+}
+
+/// Windows keeps it: a program that hangs does not hold this up.
+fn title(h: HWND) -> String {
+    let mut buf = [0u16; 512];
+    let n = unsafe { GetWindowTextW(h, &mut buf) } as usize;
+    String::from_utf16_lossy(&buf[..n])
 }
 
 /// Taskbar windows, front to back.

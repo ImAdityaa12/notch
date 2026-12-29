@@ -320,8 +320,8 @@ export type Meeting = {
   /** It ends by itself, with the call in this app. */
   call: string | null;
 };
-/** A call Notch noticed. */
-export type NoticedCall = { pid: number; name: string };
+/** A call Notch noticed. `site`: what it is on, when the app is a browser. */
+export type NoticedCall = { pid: number; name: string; site: string | null };
 /** What came out of a call. `at` is in seconds. */
 export type DigestItem = {
   at: number;
@@ -437,7 +437,8 @@ export type Settings = {
   dictation: DictationSettings;
   /** `told`: the person has read that everyone in a call has to agree.
    *  `keepSound`: also once it is transcribed. `auto`: what to do when a call
-   *  begins. `never`: apps whose calls are left alone. */
+   *  begins; "on" still asks when it may be no meeting. `never`: apps whose
+   *  calls are left alone. */
   meeting: {
     told: boolean;
     keepSound: boolean;
@@ -535,7 +536,7 @@ export type Alert =
   | { kind: "mail-failed"; id: number; to: string; reason: string }
   | { kind: "day"; id: number; today: number; all: number }
   | { kind: "event"; id: number; now: boolean; event: CalendarEvent; more: number }
-  | { kind: "call"; id: number; pid: number; name: string }
+  | ({ kind: "call"; id: number } & NoticedCall)
   | { kind: "call-begun"; id: number; name: string }
   | { kind: "call-quiet"; id: number }
   | { kind: "notes"; id: number; call: string; title: string; yours: number }

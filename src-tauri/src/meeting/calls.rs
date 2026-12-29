@@ -29,9 +29,12 @@ use windows::{
 use crate::{dictation::mic, running::exe_path, sources};
 
 /// Apps made for calls, by a part of the program's name, the likeliest first:
-/// people stay in Discord or Slack all day, also while they are in a meeting.
+/// people stay in Slack or Discord all day, also while they are in a meeting.
 const MEETINGS: [&str; 4] = ["zoom", "teams", "webex", "gotomeeting"];
-const CHATS: [&str; 6] = ["discord", "slack", "skype", "whatsapp", "telegram", "signal"];
+/// A chat app whose calls are meetings. It records voice messages as well.
+const HUDDLES: [&str; 1] = ["slack"];
+/// Work or friends: only the person knows.
+const CHATS: [&str; 5] = ["discord", "skype", "whatsapp", "telegram", "signal"];
 const BROWSERS: [&str; 8] = ["chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "zen"];
 /// Draws web pages for other apps, which start it from its own folder.
 const WEBVIEW: &str = "msedgewebview2.exe";
@@ -75,6 +78,7 @@ pub struct App {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
     Meeting,
+    Huddle,
     Chat,
     Browser,
     Other,
@@ -82,7 +86,7 @@ pub enum Kind {
 
 impl App {
     pub fn kind(&self) -> Kind {
-        [Kind::Meeting, Kind::Chat, Kind::Browser, Kind::Other][rank(&self.exe)]
+        [Kind::Meeting, Kind::Huddle, Kind::Chat, Kind::Browser, Kind::Other][rank(&self.exe)]
     }
 
     /// It plays sound now.
@@ -186,10 +190,10 @@ fn apps(sessions: &[Session], programs: &HashMap<u32, String>, mut path: impl Fn
     all
 }
 
-const UNKNOWN: usize = 3;
+const UNKNOWN: usize = 4;
 
 fn rank(exe: &str) -> usize {
-    let groups: [&[&str]; UNKNOWN] = [&MEETINGS, &CHATS, &BROWSERS];
+    let groups: [&[&str]; UNKNOWN] = [&MEETINGS, &HUDDLES, &CHATS, &BROWSERS];
     groups.iter().position(|names| names.iter().any(|n| exe.contains(n))).unwrap_or(UNKNOWN)
 }
 
@@ -416,6 +420,8 @@ pub(super) mod tests {
         println!("took {:?}\n{:#?}\n{:#?}\ncall: {:?}", start.elapsed(), audio.sessions, audio.apps, audio.calls().next());
         for app in audio.apps() {
             println!("{}: record process {}, microphone {:?}", app.name, audio.target(app.pid, None), audio.microphone(app.pid, None));
+            let titles = crate::running::titles(app.pid);
+            println!("  {:?}, on {:?}, windows {titles:?}", app.kind(), crate::meeting::sites::find(&titles));
         }
     }
 }

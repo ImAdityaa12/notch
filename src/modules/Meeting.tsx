@@ -156,7 +156,7 @@ export function Meetings() {
       <div className="flex flex-col gap-2 rounded-xl bg-raised p-3">
         <div className="flex items-center gap-3">
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-13 text-fg">{noticed ? `Call in ${noticed.name}` : "Record a call"}</span>
+            <span className="block truncate text-13 text-fg">{noticed ? `Call in ${noticed.site ?? noticed.name}` : "Record a call"}</span>
             <span className="block text-12 text-fg-muted">
               {ready ? "Written down on this PC while you talk" : "Only the sound: there is no speech engine on this PC"}
             </span>
@@ -205,7 +205,10 @@ export function AutoRow({ onAsk }: { onAsk: () => void }) {
   const now = auto === "on" && !told ? "ask" : auto;
   return (
     <div className="flex items-center gap-3">
-      <span className="min-w-0 flex-1 text-13 text-fg">When a call begins</span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-13 text-fg">When a call begins</span>
+        {now === "on" && <span className="block text-12 text-fg-muted">It asks first when it may not be a meeting</span>}
+      </span>
       <span role="group" aria-label="When a call begins" className="flex shrink-0">
         {AUTO.map(([id, label]) => (
           <Chip
@@ -279,13 +282,13 @@ export function Consent({ asking, pick = null, onDone }: { asking: "now" | "auto
       </div>
       <span className="text-12 text-fg-muted">
         {asking === "auto"
-          ? "Notch starts when a call begins and stops when it ends. The red dot and the time are in view all along, with Pause and Stop"
+          ? "Notch starts by itself in Zoom, Teams, Google Meet and Slack huddles, and asks about other calls. It stops when the call ends. The red dot and the time are in view all along, with Pause and Stop"
           : "Muting yourself in the call does not mute this. Use Pause for that"}
       </span>
       {asking === "now" && (
         <div className="flex items-center gap-3">
-          <span className="min-w-0 flex-1 text-13 text-fg">Record every call by itself from now on</span>
-          <Toggle label="Record every call by itself from now on" checked={always} onChange={setAlways} />
+          <span className="min-w-0 flex-1 text-13 text-fg">Record every meeting by itself from now on</span>
+          <Toggle label="Record every meeting by itself from now on" checked={always} onChange={setAlways} />
         </div>
       )}
       <div className="flex justify-end gap-2">
